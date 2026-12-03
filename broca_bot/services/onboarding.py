@@ -12,6 +12,7 @@ import asyncio
 from dataclasses import dataclass
 from enum import Enum
 
+from broca_bot.config import Settings
 from broca_bot.repositories.models import User
 from broca_bot.repositories.users import UsersRepository
 from broca_bot.services.membership import MembershipResult, MembershipService, MembershipStatus
@@ -39,9 +40,22 @@ class OnboardingOutcome:
 
 
 class OnboardingService:
-    def __init__(self, users: UsersRepository, membership: MembershipService) -> None:
+    def __init__(
+        self,
+        users: UsersRepository,
+        membership: MembershipService,
+        settings: Settings | None = None,
+    ) -> None:
         self._users = users
         self._membership = membership
+        # When set, administrators bypass the gate entirely (channel membership,
+        # student question, and their own ban row). The panel must never be
+        # unreachable — including when an admin was banned by mistake and needs
+        # to lift that very ban. ``None`` (tests) disables the exemption.
+        self._settings = settings
+
+    def _is_admin(self, telegram_id: int) -> bool:
+        return self._settings is not None and self._settings.is_admin(telegram_id)
 
     async def start(
         self,
@@ -60,6 +74,12 @@ class OnboardingService:
             last_name=last_name,
         )
         return await self._route(user)
+
+    async def _admin_outcome(self, user: User) -> OnboardingOutcome:
+        """Ready outcome for an administrator; no membership call, no ban gate."""
+        return OnboardingOutcome(
+            OnboardingStep.READY, user, membership=None, access_level=LibraryAccess.FULL
+        )
 
     async def recheck(self, telegram_id: int) -> OnboardingOutcome:
         """Re-run the gate for an existing user (membership recheck callback)."""
@@ -80,6 +100,8 @@ class OnboardingService:
         return await self.recheck(telegram_id)
 
     async def _route(self, user: User) -> OnboardingOutcome:
+        if self._is_admin(user.telegram_id):
+            return await self._admin_outcome(user)
         if user.is_banned:
             return OnboardingOutcome(OnboardingStep.BANNED, user)
 

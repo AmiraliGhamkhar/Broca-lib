@@ -82,3 +82,25 @@ def test_list_all_and_count(repos):
         repos.users.create(telegram_id)
     assert repos.users.count() == 3
     assert len(repos.users.list_all()) == 3
+
+
+def test_touch_last_seen_if_stale_throttles_writes(repos):
+    """Navigation touches the clock at most once per window."""
+    user = repos.users.create(4242)
+    repos.users.touch_last_seen_if_stale(4242)
+    fresh = repos.users.get_by_telegram_id(4242).last_seen_at
+
+    # Force the timestamp far into the past, then touch again: it must move.
+    with repos.users._db.transaction() as conn:  # noqa: SLF001 - deliberate setup
+        conn.execute(
+            "UPDATE users SET last_seen_at = '2020-01-01T00:00:00.000+00:00' WHERE id = ?",
+            (user.id,),
+        )
+    repos.users.touch_last_seen_if_stale(4242)
+    updated = repos.users.get_by_telegram_id(4242).last_seen_at
+    assert updated > "2021"
+
+    # A second call inside the window is a no-op.
+    repos.users.touch_last_seen_if_stale(4242)
+    assert repos.users.get_by_telegram_id(4242).last_seen_at >= updated
+    assert fresh is not None

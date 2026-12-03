@@ -39,6 +39,8 @@ BANNED = (
     "در صورت نیاز با مدیران تماس بگیرید."
 )
 BANNED_REASON = "\nدلیل: {reason}"
+BANNED_AT = "\nتاریخ مسدودی: {date}"
+BANNED_ALERT = "⛔ دسترسی شما مسدود شده است."
 
 # --- Library browsing (Phase 4) ---------------------------------------------
 
@@ -345,6 +347,7 @@ USER_DETAIL = (
     "تعداد دانلود: {downloads}\n"
     "یادداشت مدیر: {note}"
 )
+USER_BANNED_SINCE = " — از {date}"
 USER_STUDENT_YES = "دانشجوی علوم پزشکی اصفهان (خوداظهاری) ✅"
 USER_STUDENT_NO = "دانشجوی علوم پزشکی اصفهان نیست (خوداظهاری)"
 USER_STUDENT_UNKNOWN = "اعلام نشده ❔"
@@ -389,8 +392,9 @@ STATS_SECTION_USERS = (
     "  • سایر: {others}\n"
     "  • بدون پاسخ: {unknown}\n"
     "  • مسدود: {banned}\n"
-    "  • فعال ۲۴ ساعت اخیر: {active_day}\n"
-    "  • فعال ۷ روز اخیر: {active_week}"
+    "  • فعال امروز (۲۴ ساعت): {active_day}\n"
+    "  • فعال این هفته: {active_week}\n"
+    "  • فعال این ماه: {active_month}"
 )
 STATS_SECTION_DOCUMENTS = (
     "📄 فایل‌ها: {total}\n"
@@ -406,6 +410,9 @@ STATS_SECTION_DOWNLOADS = (
     "⬇️ دانلودها: {total}\n"
     "  • ۲۴ ساعت: {day} / ۷ روز: {week} / ۳۰ روز: {month}"
 )
+STATS_SECTION_BY_CATEGORY = "🗂 فایل‌های فعال به تفکیک دسته ({total} فایل):\n\n{items}"
+STATS_BY_CATEGORY_ITEM = "  • {name}: {count}"
+STATS_BY_CATEGORY_EMPTY = "  — دسته‌بندی‌ای وجود ندارد."
 STATS_SECTION_TOP = "🏆 پربازدیدترین فایل‌ها:\n{items}"
 STATS_TOP_ITEM = "  {index}. {title} — {downloads} دانلود"
 STATS_TOP_EMPTY = "  — هنوز دانلودی ثبت نشده است."
@@ -416,7 +423,24 @@ STATS_SECTION_STORAGE = (
     "  • پایگاه داده: {database}"
 )
 STATS_SECTION_AUDIT = "🧾 رکوردهای گزارش اقدامات: {count}"
+STATS_SECTION_WEEK = "📈 دانلودهای ۷ روز اخیر:\n{items}"
+STATS_WEEK_ITEM = "  • {day}: {count}"
 STATS_REFRESH_BUTTON = "🔄 به‌روزرسانی"
+STATS_ACTIVITY_BUTTON = "🕒 فعالیت‌های اخیر"
+STATS_BY_CATEGORY_BUTTON = "🗂 فایل‌ها به تفکیک دسته"
+
+# --- Admin activity feed (Phase 7) ------------------------------------------
+
+ACTIVITY_HEADER = "🕒 فعالیت‌های اخیر کتابخانه — صفحهٔ {page}"
+ACTIVITY_PAGE_SIZE = 6
+ACTIVITY_SECTION_REGISTRATIONS = "👥 آخرین ثبت‌نام‌ها:\n{items}"
+ACTIVITY_SECTION_DOWNLOADS = "⬇️ آخرین دانلودها:\n{items}"
+ACTIVITY_SECTION_ACTIONS = "🧾 آخرین اقدامات مدیران:\n{items}"
+ACTIVITY_EMPTY = "  — چیزی برای نمایش نیست."
+ACTIVITY_REGISTRATION_ITEM = "  • {name} — {date}"
+ACTIVITY_DOWNLOAD_ITEM = "  • {user} ← {title} ({date})"
+ACTIVITY_ACTION_ITEM = "  • {admin} — {action} ({date})"
+ACTIVITY_UNKNOWN_USER = "کاربر {telegram_id}"
 
 # --- Admin audit ------------------------------------------------------------
 
@@ -501,8 +525,13 @@ CONTENT_MENU = (
     "برای افزودن فایل جدید از همان بخش «افزودن فایل» را بزنید."
 )
 
+USER_SEARCH_RESULTS = "🔎 نتایج جستجو برای «{query}» — صفحهٔ {page}/{total_pages} ({total} کاربر)"
+USER_SEARCH_EMPTY = "کاربری با «{query}» یافت نشد."
+USER_SEARCH_AGAIN_BUTTON = "🔎 جستجوی دیگر"
+
 USER_FILTER_LABELS = {
     "recent": "🕒 کاربران اخیر",
     "banned": "🚫 کاربران مسدود",
     "students": "🎓 دانشجویان",
+    "search": "🔎 نتایج جستجو",
 }

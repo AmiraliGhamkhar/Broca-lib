@@ -13,6 +13,7 @@ from broca_bot.keyboards import admin as kbd
 from broca_bot.services.admin_users import UserFilter
 
 SEARCH = "user_search"
+SEARCH_QUERY = "user_search_query"
 BAN_REASON = "user_ban_reason"
 NOTE = "user_note"
 BAN_PENDING = "user_ban_pending"
@@ -57,7 +58,8 @@ def register(presenter: AdminPresenter) -> None:
         return render(screen.text, screen.buttons)
 
     async def on_search(event, prompt_record):
-        result = await service.search(event.sender_id, event.text or "")
+        query = (event.text or "").strip()
+        result = await service.search(event.sender_id, query)
         if result.kind.value == "not_found":
             return render(texts.USER_NOT_FOUND, kbd.users_menu_keyboard())
         if result.kind.value == "invalid":
@@ -65,16 +67,45 @@ def register(presenter: AdminPresenter) -> None:
                 "⚠️ " + texts.ADMIN_ERROR_MESSAGES["invalid_query"],
                 kbd.users_menu_keyboard(),
             )
+        if result.page is not None:
+            # Several matches: render a paginated list, newest first. The query
+            # is remembered under a *separate* prompt kind so "next page" and
+            # "open a profile" keep working without re-typing it.
+            presenter.prompts.set(event.sender_id, SEARCH_QUERY, query=query)
+            page = result.page
+            text = texts.USER_SEARCH_RESULTS.format(
+                query=query,
+                page=page.page + 1,
+                total_pages=page.total_pages,
+                total=page.total,
+            )
+            return render(text, kbd.search_results_keyboard(page, query))
         return await show_detail(
             event, str(result.user.telegram_id), "recent", "0"
         )
+
+    async def show_search_page(event, page_arg: str):
+        """Pager for a multi-match search; the query rides in the prompt store."""
+        prompt_record = presenter.prompts.current(event.sender_id)
+        if prompt_record is None or prompt_record.kind != SEARCH_QUERY:
+            return render(texts.ADMIN_PENDING_EXPIRED, kbd.users_menu_keyboard())
+        query = prompt_record.extra["query"]
+        page = await service.search_page(event.sender_id, query, int(page_arg))
+        text = texts.USER_SEARCH_RESULTS.format(
+            query=query, page=page.page + 1, total_pages=page.total_pages, total=page.total
+        )
+        return render(text, kbd.search_results_keyboard(page, query))
 
     async def show_detail(
         event, telegram_id: str, filter_value: str = "recent", page_arg: str = "0"
     ):
         profile = await service.profile(event.sender_id, int(telegram_id))
         user = profile.user
-        presenter.prompts.clear(event.sender_id)
+        # Keep a multi-match search context alive so "back to results" works;
+        # any other active prompt is stale once a profile is opened.
+        context = presenter.prompts.current(event.sender_id)
+        if context is None or context.kind != SEARCH_QUERY:
+            presenter.prompts.clear(event.sender_id)
         note = f"«{profile.note.note}»" if profile.note else texts.USER_NEVER
         text = texts.USER_DETAIL.format(
             telegram_id=user.telegram_id,
@@ -87,6 +118,11 @@ def register(presenter: AdminPresenter) -> None:
                     reason=(
                         texts.USER_BAN_REASON_LINE.format(reason=user.ban_reason)
                         if user.ban_reason
+                        else ""
+                    )
+                    + (
+                        texts.USER_BANNED_SINCE.format(date=user.banned_at[:10])
+                        if user.banned_at
                         else ""
                     )
                 )
@@ -238,6 +274,7 @@ def register(presenter: AdminPresenter) -> None:
     presenter.add("uunban", "*", start_unban, ints=(True,))
     presenter.add("uunbanok", "*", apply_unban, ints=(True,))
     presenter.add("unote", "*", start_note, ints=(True,))
+    presenter.add("usearchp", "*", show_search_page, ints=(True,))
 
     presenter.on_text(SEARCH, on_search)
     presenter.on_text(BAN_REASON, on_ban_reason)

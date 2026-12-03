@@ -79,6 +79,9 @@ class LibraryService:
         self, telegram_id: int, category_id: int, page: int
     ) -> LibraryView | OnboardingOutcome | None:
         """A category view. ``None`` means the category is missing/inactive."""
+        # Browsing counts as activity; the repository no-ops unless the stored
+        # timestamp is already stale, so this stays a single cheap statement.
+        await asyncio.to_thread(self._repos.users.touch_last_seen_if_stale, telegram_id)
         user = await self._library_user(telegram_id)
         if user is None:
             return await self._onboarding.recheck(telegram_id)

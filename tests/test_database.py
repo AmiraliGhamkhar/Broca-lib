@@ -39,7 +39,7 @@ def test_busy_timeout_set(db):
 
 
 def test_schema_version(db):
-    assert db.schema_version() == 3
+    assert db.schema_version() == 4
 
 
 def test_initialize_is_idempotent_and_preserves_data(tmp_path):
@@ -51,7 +51,7 @@ def test_initialize_is_idempotent_and_preserves_data(tmp_path):
 
     database.initialize()  # re-run must not drop data or raise
     assert repos.users.get_by_telegram_id(111) is not None
-    assert database.schema_version() == 3
+    assert database.schema_version() == 4
 
 
 def test_migration_v1_to_v2_adds_content_hash(tmp_path):
@@ -88,7 +88,7 @@ def test_migration_v1_to_v2_adds_content_hash(tmp_path):
 
     database = Database(path)
     database.initialize()
-    assert database.schema_version() == 3
+    assert database.schema_version() == 4
     repos = create_repositories(database)
     document = repos.documents.get_by_id(1)
     assert document is not None and document.title == "old"
@@ -148,7 +148,7 @@ def test_migration_v2_to_v3_adds_user_notes_and_indexes(tmp_path):
         conn.execute("PRAGMA user_version = 2")
 
     database.initialize()  # re-run migrates forward
-    assert database.schema_version() == 3
+    assert database.schema_version() == 4
     assert repos.documents.get_by_id(document.id).title == "old"
     user = repos.users.create(111)
     repos.users.set_note(user.id, "یادداشت", updated_by=1)
@@ -185,3 +185,38 @@ def test_schema_exposes_category_management_aggregates(repos):
     summary = repos.categories.summary(root.id)
     assert summary.doc_total == 0 and summary.children_total == 1
     assert repos.categories.summary(999999) is None
+
+
+def test_migration_v3_to_v4_adds_activity_indexes(tmp_path):
+    """A v3 database gains the Phase 7 aggregation indexes, data intact."""
+    path = tmp_path / "v3.sqlite3"
+    database = Database(path)
+    database.initialize()
+    repos = create_repositories(database)
+    user = repos.users.create(777)
+    with database.connection() as conn:
+        for name in (
+            "idx_users_last_seen",
+            "idx_users_created",
+            "idx_documents_downloads",
+            "idx_downloads_time_id",
+            "idx_admin_actions_time_id",
+        ):
+            conn.execute(f"DROP INDEX {name}")
+        conn.execute("PRAGMA user_version = 3")
+
+    database.initialize()
+    assert database.schema_version() == 4
+    assert repos.users.get_by_telegram_id(777).id == user.id
+    with database.connection() as conn:
+        indexes = {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+    assert {
+        "idx_users_last_seen",
+        "idx_users_created",
+        "idx_users_banned_at",
+        "idx_documents_downloads",
+        "idx_downloads_time_id",
+        "idx_admin_actions_time_id",
+    } <= indexes

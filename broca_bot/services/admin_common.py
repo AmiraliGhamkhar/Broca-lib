@@ -48,7 +48,8 @@ def require_admin(settings: Settings, telegram_id: int | None) -> None:
     authoritative check, so neither a forged callback nor a stray message can
     slip through.
     """
-    if not settings.is_admin(telegram_id):
+    # Fail closed: an unbound service (``settings is None``) authorizes nobody.
+    if settings is None or not settings.is_admin(telegram_id):
         raise AdminAuthorizationError()
 
 

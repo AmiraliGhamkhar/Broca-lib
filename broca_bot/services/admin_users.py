@@ -28,6 +28,7 @@ class UserFilter(Enum):
     RECENT = "recent"
     BANNED = "banned"
     STUDENTS = "students"
+    SEARCH = "search"
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,7 @@ class SearchResultKind(Enum):
 class SearchResult:
     kind: SearchResultKind
     user: User | None = None
+    page: UserPage | None = None  # set when the query matched several users
 
 
 class AdminUserService(AdminService):
@@ -88,17 +90,47 @@ class AdminUserService(AdminService):
         )
         return UserPage(users=users, page=page, total_pages=total_pages, total=total, filter=filter)
 
+    async def search_page(
+        self,
+        admin_id: int,
+        query: str,
+        page: int = 0,
+        page_size: int = USER_PAGE_SIZE,
+    ) -> UserPage:
+        """One page of substring search results (used by the list pager)."""
+        self._authorize(admin_id)
+        total = await asyncio.to_thread(self._repos.users.count_search, query)
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        page = max(0, min(page, total_pages - 1))
+        users = await asyncio.to_thread(
+            self._repos.users.search_page,
+            query,
+            limit=page_size,
+            offset=page * page_size,
+        )
+        return UserPage(
+            users=users,
+            page=page,
+            total_pages=total_pages,
+            total=total,
+            filter=UserFilter.SEARCH,
+        )
+
     async def recent_options(self, admin_id: int, limit: int = RECENT_USER_LIMIT) -> list[User]:
         self._authorize(admin_id)
         return await asyncio.to_thread(self._repos.users.list_page, limit=limit)
 
     # --- search -------------------------------------------------------------
 
-    async def search(self, admin_id: int, raw_query: str) -> SearchResult:
-        """Exact Telegram-ID lookup first, then username, then plain-text search.
+    async def search(
+        self, admin_id: int, raw_query: str, page: int = 0, page_size: int = USER_PAGE_SIZE
+    ) -> SearchResult:
+        """Exact Telegram-ID lookup first, then username, then paged substring.
 
         Users type both ways ("6094930586" or "@ali"), so the query is
-        normalized once here instead of in the handler.
+        normalized once here instead of in the handler. A single exact match
+        opens the profile directly; several substring matches come back as a
+        paginated list so a broad query never renders an unbounded message.
         """
         self._authorize(admin_id)
         query = raw_query.strip()
@@ -116,10 +148,27 @@ class AdminUserService(AdminService):
         user = await asyncio.to_thread(self._repos.users.find_by_username, username)
         if user is not None:
             return SearchResult(SearchResultKind.FOUND, user)
-        matches = await asyncio.to_thread(self._repos.users.search, username, limit=1)
-        if matches:
-            return SearchResult(SearchResultKind.FOUND, matches[0])
-        return SearchResult(SearchResultKind.NOT_FOUND)
+        total = await asyncio.to_thread(self._repos.users.count_search, username)
+        if total == 0:
+            return SearchResult(SearchResultKind.NOT_FOUND)
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        page = max(0, min(page, total_pages - 1))
+        users = await asyncio.to_thread(
+            self._repos.users.search_page,
+            username,
+            limit=page_size,
+            offset=page * page_size,
+        )
+        return SearchResult(
+            SearchResultKind.FOUND,
+            page=UserPage(
+                users=users,
+                page=page,
+                total_pages=total_pages,
+                total=total,
+                filter=UserFilter.SEARCH,
+            ),
+        )
 
     # --- profile ------------------------------------------------------------
 

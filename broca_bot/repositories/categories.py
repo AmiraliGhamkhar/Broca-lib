@@ -184,6 +184,20 @@ class CategoriesRepository:
             )
 
     @wrap_db_errors
+    def stats(self) -> tuple[int, int, int]:
+        """(total, active, inactive) category counts in one aggregate query."""
+        with self._db.connection() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS total,
+                       COALESCE(SUM(is_active = 1), 0) AS active,
+                       COALESCE(SUM(is_active = 0), 0) AS inactive
+                FROM categories
+                """
+            ).fetchone()
+            return int(row["total"]), int(row["active"]), int(row["inactive"])
+
+    @wrap_db_errors
     def summary(self, category_id: int) -> CategorySummary | None:
         """A single read combining the category with the counts admins need."""
         with self._db.connection() as conn:

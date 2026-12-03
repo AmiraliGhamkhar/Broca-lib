@@ -18,9 +18,11 @@ from telethon.tl.types import DocumentAttributeFilename
 
 from broca_bot import texts
 from broca_bot.config import Settings
+from broca_bot.handlers.moderation import guard
 from broca_bot.handlers.onboarding import send_outcome
 from broca_bot.keyboards import library as keyboards
 from broca_bot.services.library import DocumentRequestStatus, LibraryService, LibraryView
+from broca_bot.services.moderation import ModerationService
 from broca_bot.services.onboarding import OnboardingOutcome
 from broca_bot.services.storage import DocumentStorage
 
@@ -34,6 +36,7 @@ def register(
     settings: Settings,
     library_service: LibraryService,
     storage: DocumentStorage,
+    moderation: ModerationService,
 ) -> None:
     async def on_library(event: events.NewMessage.Event) -> None:
         result = await library_service.home(event.sender_id)
@@ -95,9 +98,14 @@ def register(
         await event.answer()
         await library_service.record_download(request.user.id, document.id)
 
-    client.add_event_handler(on_library, events.NewMessage(pattern=r"^/library(?:@\w+)?(?:\s|$)"))
+    # Banned users are stopped here, before any library code runs.
     client.add_event_handler(
-        on_library_callback, events.CallbackQuery(pattern=rb"^broca:lib:")
+        guard(on_library, moderation, settings, name="library"),
+        events.NewMessage(pattern=r"^/library(?:@\w+)?(?:\s|$)"),
+    )
+    client.add_event_handler(
+        guard(on_library_callback, moderation, settings, name="library_callback"),
+        events.CallbackQuery(pattern=rb"^broca:lib:"),
     )
 
 

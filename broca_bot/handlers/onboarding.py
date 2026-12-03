@@ -7,16 +7,23 @@ from telethon.errors import RPCError
 
 from broca_bot import texts
 from broca_bot.config import Settings
+from broca_bot.handlers.moderation import guard
 from broca_bot.keyboards.user import (
     join_keyboard,
     ready_keyboard,
     recheck_keyboard,
     student_question_keyboard,
 )
+from broca_bot.services.moderation import ModerationService
 from broca_bot.services.onboarding import LibraryAccess, OnboardingOutcome, OnboardingStep
 
 
-def register(client: TelegramClient, settings: Settings, onboarding_service) -> None:
+def register(
+    client: TelegramClient,
+    settings: Settings,
+    onboarding_service,
+    moderation: ModerationService,
+) -> None:
     async def on_recheck(event: events.CallbackQuery.Event) -> None:
         await event.answer()
         outcome = await onboarding_service.recheck(event.sender_id)
@@ -32,14 +39,19 @@ def register(client: TelegramClient, settings: Settings, onboarding_service) -> 
         outcome = await onboarding_service.answer_student_status(event.sender_id, False)
         await send_outcome(event, outcome, settings)
 
+    # Protected callback operations: a banned user cannot re-run onboarding
+    # callbacks (membership recheck / student answer) to sneak back in.
     client.add_event_handler(
-        on_recheck, events.CallbackQuery(pattern=texts.MEMBERSHIP_CALLBACK_DATA)
+        guard(on_recheck, moderation, settings, name="onboarding_recheck"),
+        events.CallbackQuery(pattern=texts.MEMBERSHIP_CALLBACK_DATA),
     )
     client.add_event_handler(
-        on_student_yes, events.CallbackQuery(pattern=texts.STUDENT_YES_CALLBACK_DATA)
+        guard(on_student_yes, moderation, settings, name="onboarding_student_yes"),
+        events.CallbackQuery(pattern=texts.STUDENT_YES_CALLBACK_DATA),
     )
     client.add_event_handler(
-        on_student_no, events.CallbackQuery(pattern=texts.STUDENT_NO_CALLBACK_DATA)
+        guard(on_student_no, moderation, settings, name="onboarding_student_no"),
+        events.CallbackQuery(pattern=texts.STUDENT_NO_CALLBACK_DATA),
     )
 
 

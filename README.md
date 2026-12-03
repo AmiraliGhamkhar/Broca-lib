@@ -10,13 +10,14 @@ Linux sandbox with a single runtime dependency.
 - Implementation plan & roadmap: [docs/PLAN.md](docs/PLAN.md)
 - **Admin panel manual: [docs/ADMIN.md](docs/ADMIN.md)**
 
-**Status: Phase 6 complete** — foundation, bot skeleton, SQLite data layer,
+**Status: Phase 7 complete** — foundation, bot skeleton, SQLite data layer,
 user onboarding (registration, mandatory channel membership, self-declared
 student status), the full library browsing & document-delivery system, admin
-**document upload & file management**, and the complete **Telegram admin panel**:
-category management, document governance, user administration, statistics, and
-an auditable action log — all inside Telegram, with server-side authorization
-on every action.
+**document upload & file management**, the complete **Telegram admin panel**
+(category management, document governance, user administration, statistics, and
+an auditable action log), and **user moderation with SQL-backed statistics**:
+bans enforced on every message and callback path, profiles with ban metadata,
+and aggregate dashboards that never load a table into Python.
 
 ## What works
 
@@ -127,7 +128,32 @@ on every action.
   declarative `AdminRouter` for dispatch — no duplicated handler logic. All
   echoed text is HTML-escaped before rendering.
 
-Not implemented yet: deployment hardening/backups (Phase 7).
+**Phase 7 — moderation & statistics**
+- **Bans block everything.** A ban is checked server-side *before* any feature
+  code runs, on both transports: `/start`, `/help`, `/library`, `/membership`,
+  every library callback (navigation *and* delivery) and the onboarding
+  callbacks. The user sees a Persian ban screen with the stored reason and date.
+  Unbanning restores access on the very next interaction — there is no cached
+  client state to clear.
+- **Ban metadata & accountability.** `is_banned`, `ban_reason` and `banned_at`
+  are written together, and every ban/unban records the acting administrator in
+  the audit log (`admin_actions`).
+- **Profiles** show Telegram ID, username, name, self-declared student status,
+  registration date, last activity, download count, ban status with reason and
+  date, and the admin note.
+- **Statistics are SQL aggregates.** Every figure — total/active users
+  (today/week/month), banned, students vs others, active documents, categories,
+  total downloads, documents by category, most-downloaded documents, a 7-day
+  download series — comes from `COUNT`/`SUM`/`GROUP BY` queries. A test
+  instruments the connection and fails if the statistics path pulls whole
+  tables into Python.
+- **Activity feed** — recent registrations, recent downloads (joined with the
+  document title and reader) and recent administrative actions, paginated.
+- **Paginated search** — an exact ID/username match opens the profile directly;
+  a substring query returns a counted, paginated list whose query survives
+  opening a result and paging back.
+
+Not implemented yet: deployment hardening/backups (Phase 8).
 
 > **Telegram setup:** add the bot as an **administrator of @BrocaMed** so it can
 > verify membership. No extra admin permissions (posting, deleting, etc.) are
@@ -156,7 +182,7 @@ Broca-lib/
 │   │   └── __init__.py         # Repositories container / factory
 │   ├── keyboards/{user,library,admin}.py
 │   └── utils/{env_file,paths,single_instance,timestamps}.py
-├── tests/                      # 376 tests, no network
+├── tests/                      # 436 tests, no network
 ├── docs/PLAN.md  docs/ADMIN.md
 ├── requirements.txt  requirements-dev.txt  pyproject.toml
 ├── .env.example  .gitignore  Procfile
@@ -261,7 +287,7 @@ $BROCA_DATA_DIR/              # recommended production root: /var/lib/broca
 ## Testing & linting
 
 ```bash
-python -m pytest -q           # 376 tests, no network required
+python -m pytest -q           # 436 tests, no network required
 ruff check broca_bot tests
 ```
 

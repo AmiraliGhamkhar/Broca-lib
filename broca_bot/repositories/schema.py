@@ -10,11 +10,13 @@ Version history
 * **2** — adds ``documents.content_hash`` (duplicate detection).
 * **3** — adds ``user_notes`` (admin notes about users) and an index on
   ``admin_actions.action`` (audit filtering).
+* **4** — Phase 7 moderation/statistics: covering indexes so the aggregate
+  screens run inside SQLite instead of scanning tables in Python.
 """
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA_V2_SQL = """
 CREATE TABLE IF NOT EXISTS users (
@@ -120,4 +122,19 @@ CREATE INDEX IF NOT EXISTS idx_documents_category_active
     ON documents(category_id, is_active);
 """
 
-SCHEMA_SQL = SCHEMA_V2_SQL + SCHEMA_V3_SQL
+# --- v4 additions (Phase 7: moderation & statistics) ------------------------
+
+SCHEMA_V4_SQL = """
+-- Activity windows (active today/this week/this month) filter on last_seen_at.
+CREATE INDEX IF NOT EXISTS idx_users_last_seen ON users(last_seen_at);
+CREATE INDEX IF NOT EXISTS idx_users_created   ON users(created_at);
+CREATE INDEX IF NOT EXISTS idx_users_banned_at ON users(banned_at);
+-- "documents by category" and the top-downloads ranking.
+CREATE INDEX IF NOT EXISTS idx_documents_downloads
+    ON documents(download_count DESC);
+-- Recent activity feed: newest downloads / audit rows without a full scan.
+CREATE INDEX IF NOT EXISTS idx_downloads_time_id ON downloads(downloaded_at, id);
+CREATE INDEX IF NOT EXISTS idx_admin_actions_time_id ON admin_actions(created_at, id);
+"""
+
+SCHEMA_SQL = SCHEMA_V2_SQL + SCHEMA_V3_SQL + SCHEMA_V4_SQL

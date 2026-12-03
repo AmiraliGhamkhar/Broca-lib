@@ -375,6 +375,37 @@ def user_list_keyboard(
     return rows
 
 
+def search_results_keyboard(page, query: str) -> list[list[Button]]:
+    """Paginated multi-match search results, plus "search again" + back.
+
+    The query itself is *not* carried in the callback (it can be long, and
+    callback data is capped at 64 bytes); the pager is ``usearchp:<page>`` and
+    the handler reads the remembered query from the presenter's prompt store.
+    """
+    rows: list[list[Button]] = []
+    for user in page.users:
+        if user.username:
+            label = f"@{user.username}"
+        else:
+            name = " ".join(filter(None, [user.first_name, user.last_name]))
+            label = name or str(user.telegram_id)
+        marker = "🚫" if user.is_banned else "👤"
+        # Opening a result uses the "recent" filter/back target; the search
+        # context stays remembered for "next page".
+        rows.append(
+            [
+                Button.inline(
+                    f"{marker} {_short_label(label)}",
+                    cb("user", user.telegram_id, "recent", 0),
+                )
+            ]
+        )
+    _append(rows, _pagination(page.page, page.total_pages, lambda p: cb("usearchp", p)))
+    rows.append([Button.inline(texts.USER_SEARCH_AGAIN_BUTTON, cb("usearch"))])
+    rows.append([Button.inline(texts.BACK_BUTTON, cb("users"))])
+    return rows
+
+
 def user_detail_keyboard(
     user: User, filter_value: str = "recent", page: int = 0
 ) -> list[list[Button]]:
@@ -433,8 +464,25 @@ def content_menu_keyboard() -> list[list[Button]]:
 def stats_keyboard() -> list[list[Button]]:
     return [
         [Button.inline(texts.STATS_REFRESH_BUTTON, cb("stats"))],
+        [Button.inline(texts.STATS_BY_CATEGORY_BUTTON, cb("statscat"))],
+        [Button.inline(texts.STATS_ACTIVITY_BUTTON, cb("activity"))],
         [Button.inline(texts.ADMIN_BACK_TO_PANEL, cb("panel"))],
     ]
+
+
+def activity_keyboard(page: int, *, has_more: bool) -> list[list[Button]]:
+    """Pager for the activity feed (next page only while a stream has more)."""
+    rows: list[list[Button]] = []
+    nav: list[Button] = []
+    if page > 0:
+        nav.append(Button.inline(texts.PREV_BUTTON, cb("activity", page - 1)))
+    if has_more:
+        nav.append(Button.inline(texts.NEXT_BUTTON, cb("activity", page + 1)))
+    if nav:
+        rows.append(nav)
+    rows.append([Button.inline(texts.STATS_REFRESH_BUTTON, cb("activity", page))])
+    rows.append([Button.inline(texts.ADMIN_BACK_TO_PANEL, cb("panel"))])
+    return rows
 
 
 def audit_keyboard(page: int, total_pages: int) -> list[list[Button]]:

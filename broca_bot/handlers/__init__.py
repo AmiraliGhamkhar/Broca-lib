@@ -24,6 +24,7 @@ from broca_bot.services.admin_users import AdminUserService
 from broca_bot.services.file_validation import UploadPolicy
 from broca_bot.services.library import LibraryService
 from broca_bot.services.membership import MembershipService
+from broca_bot.services.moderation import ModerationService
 from broca_bot.services.onboarding import OnboardingService
 from broca_bot.services.storage import DocumentStorage
 
@@ -54,11 +55,12 @@ def register_handlers(
         repos = create_repositories(database)
     if onboarding_service is None:
         membership_service = MembershipService(client, settings.channel_username)
-        onboarding_service = OnboardingService(repos.users, membership_service)
+        onboarding_service = OnboardingService(repos.users, membership_service, settings)
 
     storage = DocumentStorage(settings.documents_dir, settings.temporary_dir)
     policy = UploadPolicy(max_size_bytes=settings.max_upload_size_bytes)
     library_service = LibraryService(repos, onboarding_service)
+    moderation_service = ModerationService(repos.users)
     upload_service = AdminUploadService(repos, storage, policy).bind_settings(settings)
     document_service = AdminDocumentService(repos, storage).bind_settings(settings)
 
@@ -73,10 +75,10 @@ def register_handlers(
         storage=storage,
     )
 
-    start.register(client, settings, onboarding_service)
-    onboarding.register(client, settings, onboarding_service)
-    membership.register(client, settings, onboarding_service)
-    library.register(client, settings, library_service, storage)
+    start.register(client, settings, onboarding_service, moderation_service)
+    onboarding.register(client, settings, onboarding_service, moderation_service)
+    membership.register(client, settings, onboarding_service, moderation_service)
+    library.register(client, settings, library_service, storage, moderation_service)
 
     # The admin panel: core routes first (panel, menus, callback/message
     # listeners), then feature routers, all sharing one presenter/prompt manager.

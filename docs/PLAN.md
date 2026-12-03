@@ -100,13 +100,14 @@ $BROCA_DATA_DIR/                  # default ~/broca-data; production: /var/lib/b
 - Document files (later phases) get generated safe names; original filename is
   metadata; no user input reaches a path, so traversal is impossible.
 
-## 6. Database schema (Phases 2, 5 & 6 — delivered)
+## 6. Database schema (Phases 2, 5, 6 & 7 — delivered)
 
 Implemented in `broca_bot/repositories/` (stdlib `sqlite3`, no ORM). Idempotent
-DDL in `schema.py`, versioned with `PRAGMA user_version` (currently **3**); foreign
+DDL in `schema.py`, versioned with `PRAGMA user_version` (currently **4**); foreign
 keys ON, WAL journal, `busy_timeout`; all SQL parameterized. Additive migrations
 run in `Database.initialize` (v2 adds `documents.content_hash`; v3 adds
-`user_notes` and audit/listing indexes). Seven tables:
+`user_notes` and audit/listing indexes; v4 adds the activity/aggregation
+indexes for Phase 7). Seven tables:
 
 - `users` — `telegram_id` unique; self-declared `is_isfahan_student`
   (NULL = unknown / 1 = student / 0 = other); ban fields; timestamps.
@@ -242,7 +243,46 @@ Everything runs inside Telegram; there is no web dashboard. Operator manual:
   (`texts._plain_text`) before Telethon's `parse_mode="html"` sees it, verified
   against Telethon's real parser in tests.
 
-## 10. Delivered project structure (Phases 1–6)
+## 9c. Moderation & statistics (Phase 7 — delivered)
+
+- **Ban enforcement at the transport layer** (`handlers/moderation.py`,
+  `services/moderation.py`). Every ordinary-user message and callback is wrapped
+  by `guard(...)`, which reads `users.is_banned` **before** feature code runs.
+  A banned user is rejected on both transports — `/start`, `/help`, `/library`,
+  `/membership`, and every `broca:lib:*` callback (navigation *and* document
+  delivery) plus the onboarding callbacks (membership recheck, student answer).
+  Callbacks are acknowledged with an alert so Telegram stops spinning, and the
+  ban screen replaces the message. Administrators are exempt by `ADMIN_IDS`, so a
+  mistakenly banned admin can still open `/admin` and lift the ban; the same
+  exemption is applied inside `OnboardingService._route` so the deeper gate
+  agrees with the transport guard.
+- **Stored ban metadata.** `users.is_banned`, `users.ban_reason` and
+  `users.banned_at` (schema v1) are written together by `AdminUsersRepository.ban`
+  and cleared by `unban`; the acting administrator is recorded in
+  `admin_actions` (`user_ban` / `user_unban` with `admin_telegram_id`, target row
+  id and the reason), and the profile screen shows reason and ban date.
+- **Statistics are SQL aggregates.** `services/admin_stats.py` composes
+  `users.stats()` (one row: totals, students/others/unknown, banned, active
+  today/week/month, new registrations), `documents.stats()` (one row: totals by
+  state/access/size), `categories.stats()`, `documents.counts_by_category()`
+  (`LEFT JOIN` + `GROUP BY`, so empty categories appear as zero),
+  `downloads.period_counts()`, `downloads.top_documents()` and
+  `downloads.daily_counts()` (7-day zero-filled series). No table is loaded into
+  Python to be counted — `tests/test_phase7_statistics.py` instruments the
+  connection and fails if more than a handful of rows come back.
+- **Activity feed.** `users.recent_registrations`, `downloads.recent` (one JOIN
+  returning document title + user label) and `admin_actions.list_page`, each
+  paginated; `services/admin_audit.py` maps action names to Persian labels and
+  formats timestamps in the configured timezone.
+- **Pagination.** User search now has two modes: an exact ID/username match opens
+  the profile directly, while a substring query returns a counted, paginated
+  result list (`usearchp:<page>`) that keeps its query in the prompt store — so
+  opening a result and coming back does not re-type the search.
+- **Live activity clock.** `users.touch_last_seen_if_stale` refreshes
+  `last_seen_at` during library navigation but only when the stored value is
+  older than 30 minutes, so "active today" is truthful without a write per press.
+
+## 10. Delivered project structure (Phases 1–7)
 
 ```
 broca_bot/
@@ -250,8 +290,10 @@ broca_bot/
 ├── config.py / logging_config.py / texts.py
 ├── core/telegram_client.py
 ├── handlers/{start,onboarding,membership,library}.py
+├── handlers/moderation.py     # ban guard for messages + callbacks
 ├── handlers/{admin,admin_core,admin_categories,admin_files,admin_users,admin_stats}.py
 ├── services/{membership,onboarding,library,storage}.py
+├── services/moderation.py     # read-side ban gate
 ├── services/{file_validation,admin_upload,category_tree}.py
 ├── services/{admin_common,admin_categories,admin_documents,admin_users,admin_stats,admin_audit}.py
 ├── repositories/
@@ -261,7 +303,7 @@ broca_bot/
 │   └── __init__.py          # Repositories container / factory
 ├── keyboards/{user,library,admin}.py
 └── utils/{env_file,paths,single_instance,timestamps}.py
-tests/                       # 376 tests, no network
+tests/                       # 436 tests, no network
 docs/ADMIN.md                # operator manual for the Telegram admin panel
 requirements.txt / requirements-dev.txt / pyproject.toml
 .env.example / .gitignore / Procfile / README.md / docs/PLAN.md
@@ -281,7 +323,8 @@ requirements.txt / requirements-dev.txt / pyproject.toml
 | **4** | Library browsing & document delivery + download stats | ✅ done |
 | **5** | Admin document upload & file management | ✅ done |
 | **6** | Telegram admin panel: categories, documents, users, stats, audit | ✅ done |
-| **7** | Deployment hardening: systemd/restart fallback, backups, final audit | planned |
+| **7** | User moderation (search, profiles, ban/unban) + SQL statistics, activity feed, pagination | ✅ done |
+| **8** | Deployment hardening: systemd/restart fallback, backups, final audit | planned |
 
 Out of scope unless requested: payments, real identity verification, non-SQLite
 stores, web UI, languages beyond Persian.

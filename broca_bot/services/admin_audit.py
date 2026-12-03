@@ -75,6 +75,14 @@ class AdminAuditService(AdminService):
         self._authorize(admin_id)
         return await asyncio.to_thread(self._repos.admin_actions.list_recent, limit=limit)
 
+    def label(self, action: AdminAction) -> str:
+        """Just the Persian action label (used by the activity feed)."""
+        return ACTION_LABELS.get(action.action, action.action)
+
+    def local_time(self, iso_timestamp: str) -> str:
+        """Public helper so other screens format timestamps identically."""
+        return self._format_time(iso_timestamp)
+
     def describe(self, action: AdminAction) -> str:
         """One Persian line per entry (label, target, details, local time)."""
         label = ACTION_LABELS.get(action.action, action.action)

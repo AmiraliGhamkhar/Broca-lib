@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 
 from broca_bot.repositories.database import Database
 from broca_bot.repositories.errors import wrap_db_errors
@@ -11,6 +12,38 @@ from broca_bot.utils.timestamps import utc_now_iso
 
 MATERIAL_TYPES = ("lecture_notes", "book", "summary", "review", "other")
 ACCESS_LEVELS = ("public", "isfahan_students")
+
+
+@dataclass(frozen=True)
+class DocumentStats:
+    """Library-wide document counters, computed by one aggregate query.
+
+    ``public``/``restricted`` and ``total_bytes`` cover **every** document, so
+    the catalogue's footprint does not shrink just because an item was
+    deactivated; ``active``/``inactive`` carry the serving split.
+    """
+
+    total: int
+    active: int
+    inactive: int
+    public: int
+    restricted: int
+    total_bytes: int
+
+    @property
+    def size_label(self) -> str:
+        from broca_bot.services.admin_common import human_size
+
+        return human_size(self.total_bytes)
+
+
+@dataclass(frozen=True)
+class CategoryDocumentCount:
+    """Active documents held by one category (for "documents by category")."""
+
+    category_id: int
+    name: str
+    document_count: int
 
 
 class DocumentsRepository:
@@ -190,6 +223,58 @@ class DocumentsRepository:
             sql += " WHERE is_active = 1"
         with self._db.connection() as conn:
             return int(conn.execute(sql).fetchone()[0])
+
+    @wrap_db_errors
+    def stats(self) -> DocumentStats:
+        """Document totals by state/access/size — no rows are loaded."""
+        with self._db.connection() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    COUNT(*)                                          AS total,
+                    COALESCE(SUM(is_active = 1), 0)                    AS active,
+                    COALESCE(SUM(is_active = 0), 0)                    AS inactive,
+                    COALESCE(SUM(access_level = 'public'), 0)          AS public,
+                    COALESCE(SUM(access_level = 'isfahan_students'), 0) AS restricted,
+                    COALESCE(SUM(file_size), 0)                        AS total_bytes
+                FROM documents
+                """
+            ).fetchone()
+            return DocumentStats(
+                total=int(row["total"]),
+                active=int(row["active"]),
+                inactive=int(row["inactive"]),
+                public=int(row["public"]),
+                restricted=int(row["restricted"]),
+                total_bytes=int(row["total_bytes"]),
+            )
+
+    @wrap_db_errors
+    def counts_by_category(self) -> list[CategoryDocumentCount]:
+        """Active document count per category, ordered by count then name.
+
+        ``LEFT JOIN`` so empty categories appear with zero instead of vanishing.
+        """
+        with self._db.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT c.id AS category_id, c.name AS name,
+                       COUNT(d.id) AS document_count
+                FROM categories c
+                LEFT JOIN documents d
+                       ON d.category_id = c.id AND d.is_active = 1
+                GROUP BY c.id
+                ORDER BY document_count DESC, c.name
+                """
+            ).fetchall()
+            return [
+                CategoryDocumentCount(
+                    category_id=int(row["category_id"]),
+                    name=row["name"],
+                    document_count=int(row["document_count"]),
+                )
+                for row in rows
+            ]
 
     @staticmethod
     def _get(conn: sqlite3.Connection, document_id: int) -> Document | None:

@@ -82,9 +82,18 @@ dashboard. Open it with `/admin`. Only the Telegram IDs listed in `ADMIN_IDS`
   reset to *unanswered*. This never claims verification — the status is
   self-declared, and the change is recorded as `user_student_override`.
 - **Ban / unban**: `🚫 مسدودسازی` collects an optional reason, then asks for
-  confirmation; `✅ رفع مسدودی` confirms before applying. Bans take effect on
-  the user's next interaction because the existing onboarding gate reads
-  `users.is_banned` at every entry point.
+  confirmation; `✅ رفع مسدودی` confirms before applying. The profile then shows
+  the reason and the ban date.
+- **What a ban blocks.** The check runs *before* feature code on every ordinary
+  path — `/start`, `/help`, `/library`, `/membership`, all library callbacks
+  (navigation and delivery) and the onboarding callbacks. The user receives a
+  Persian ban screen with the reason; no file is sent and no download is
+  counted. Unbanning restores access on the next interaction.
+- **Ban metadata:** `is_banned`, `ban_reason`, `banned_at`, plus an
+  `admin_actions` row naming the administrator who applied or lifted the ban.
+- **Administrators are exempt** from the ban gate, so a mistakenly banned admin
+  can still open `/admin` and lift the ban. Manage this carefully: the exemption
+  is by `ADMIN_IDS`, not by a button.
 - **Notes**: `📝 یادداشت مدیر` stores one free-text note per user (≤ 500 chars);
   send `-` to remove it.
 - Lists: `🕒 کاربران اخیر`, `🚫 کاربران مسدود`, `🎓 دانشجویان`, paginated.
@@ -97,11 +106,25 @@ and the document metadata editor. New files are uploaded from section 3
 
 ## 5. Statistics
 
-One screen, refreshed with `🔄 به‌روزرسانی`: user totals (students / others /
-unanswered / banned / active in 24 h and 7 days), document totals (active,
-inactive, public, restricted, total size), category totals and depth, download
-counts (24 h / 7 days / 30 days / all time), top-5 most downloaded files, storage
-(files on disk + SQLite size), and the number of audit records.
+**`📊 آمار` → the snapshot screen**, refreshed with `🔄 به‌روزرسانی`:
+
+- **Users** — total, students (self-declared), others, unanswered, banned, and
+  active users **today (24 h)**, **this week (7 days)** and **this month
+  (30 days)**, all computed in SQL.
+- **Library** — documents (active/inactive, public/restricted, total size),
+  categories (active/inactive, depth), downloads (24 h / 7 days / 30 days / all
+  time), a 7-day download series, and the top-5 most downloaded files.
+- **Storage** — documents directory, files on disk, SQLite size, audit count.
+
+**`🗂 فایل‌ها به تفکیک دسته`** lists active documents per category (empty
+categories included), and **`🕒 فعالیت‌های اخیر`** opens the activity feed:
+recent registrations, recent downloads (reader + document title) and recent
+administrative actions, each paginated with `◀️ قبلی` / `بعدی ▶️`.
+
+Searching users: a typed **numeric ID** or **exact username** opens that profile
+immediately. Anything else is a substring search and comes back as a paginated
+result list; opening a result keeps the query, so paging back works without
+retyping it.
 
 ## 6. Audit log
 

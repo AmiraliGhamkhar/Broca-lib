@@ -20,7 +20,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from broca_bot.repositories.schema import SCHEMA_SQL, SCHEMA_V3_SQL, SCHEMA_VERSION
+from broca_bot.repositories.schema import (
+    SCHEMA_SQL,
+    SCHEMA_V3_SQL,
+    SCHEMA_V4_SQL,
+    SCHEMA_VERSION,
+)
 
 DEFAULT_BUSY_TIMEOUT_MS = 5000
 
@@ -99,6 +104,9 @@ class Database:
         if version < 3:
             # v3: user notes + audit/listing indexes (all idempotent DDL).
             conn.executescript(SCHEMA_V3_SQL)
+        if version < 4:
+            # v4: covering indexes for the Phase 7 statistics/activity queries.
+            conn.executescript(SCHEMA_V4_SQL)
 
     def schema_version(self) -> int:
         with self.connection() as conn:

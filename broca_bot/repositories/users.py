@@ -13,7 +13,11 @@ from broca_bot.utils.timestamps import utc_now_iso
 
 @dataclass(frozen=True)
 class UserStats:
-    """Aggregate user counters for the admin statistics screen."""
+    """Aggregate user counters for the admin statistics screen.
+
+    Every field is computed by one SQL aggregate query — no table is ever loaded
+    into Python to count it.
+    """
 
     total: int
     students: int
@@ -22,6 +26,21 @@ class UserStats:
     banned: int
     active_last_day: int
     active_last_week: int
+    active_last_month: int
+    registered_last_day: int
+    registered_last_week: int
+    banned_last_week: int
+
+
+# Rolling activity windows, evaluated by SQLite in UTC (the clock every stored
+# timestamp is written with). The bounds are fixed SQL literals — a bound
+# parameter cannot carry an expression — so they come from this constant map
+# rather than from user input.
+WINDOW_SQL = {
+    "day": "strftime('%Y-%m-%dT%H:%M:%S', 'now', '-1 day')",
+    "week": "strftime('%Y-%m-%dT%H:%M:%S', 'now', '-7 days')",
+    "month": "strftime('%Y-%m-%dT%H:%M:%S', 'now', '-30 days')",
+}
 
 
 class UsersRepository:
@@ -109,6 +128,27 @@ class UsersRepository:
             )
 
     @wrap_db_errors
+    def touch_last_seen_if_stale(self, telegram_id: int, *, minutes: int = 30) -> None:
+        """Refresh ``last_seen_at`` only when it is older than *minutes*.
+
+        Activity statistics read this column, but writing it on every button
+        press would turn browsing into a stream of write transactions. The
+        ``WHERE`` clause makes the common case a no-op, so the clock stays
+        accurate to the half hour at a fraction of the cost.
+        """
+        with self._db.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE users SET last_seen_at = ?
+                WHERE telegram_id = ?
+                  AND (last_seen_at IS NULL
+                       OR substr(last_seen_at, 1, 19) <
+                          strftime('%Y-%m-%dT%H:%M:%S', 'now', ?))
+                """,
+                (utc_now_iso(), telegram_id, f"-{int(minutes)} minutes"),
+            )
+
+    @wrap_db_errors
     def update_profile(
         self,
         telegram_id: int,
@@ -187,6 +227,41 @@ class UsersRepository:
             return [User.from_row(row) for row in rows]
 
     @wrap_db_errors
+    def search_page(
+        self, query: str, *, limit: int = 20, offset: int = 0
+    ) -> list[User]:
+        """One page of substring search results (ID, username, first/last name)."""
+        pattern = f"%{query}%"
+        with self._db.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM users
+                WHERE username LIKE ? OR first_name LIKE ? OR last_name LIKE ?
+                   OR CAST(telegram_id AS TEXT) LIKE ?
+                ORDER BY created_at DESC, id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (pattern, pattern, pattern, pattern, limit, offset),
+            ).fetchall()
+            return [User.from_row(row) for row in rows]
+
+    @wrap_db_errors
+    def count_search(self, query: str) -> int:
+        """Row count for the same predicate ``search_page`` uses."""
+        pattern = f"%{query}%"
+        with self._db.connection() as conn:
+            return int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*) FROM users
+                    WHERE username LIKE ? OR first_name LIKE ? OR last_name LIKE ?
+                       OR CAST(telegram_id AS TEXT) LIKE ?
+                    """,
+                    (pattern, pattern, pattern, pattern),
+                ).fetchone()[0]
+            )
+
+    @wrap_db_errors
     def find_by_username(self, username: str) -> User | None:
         """Case-insensitive exact username match (Telegram usernames are unique)."""
         with self._db.connection() as conn:
@@ -212,22 +287,36 @@ class UsersRepository:
 
     @wrap_db_errors
     def stats(self) -> UserStats:
-        """Aggregate counters for the admin statistics screen."""
+        """All user counters in a single aggregate query.
+
+        Activity windows compare stored ISO timestamps (``YYYY-MM-DDTHH:MM:SS``)
+        against ``strftime('now', '-N days')``, which SQLite evaluates in UTC —
+        the same clock the timestamps are written with.
+        """
         with self._db.connection() as conn:
             row = conn.execute(
                 """
                 SELECT
-                    COUNT(*) AS total,
-                    COALESCE(SUM(is_isfahan_student = 1), 0) AS students,
-                    COALESCE(SUM(is_isfahan_student = 0), 0) AS others,
-                    COALESCE(SUM(is_isfahan_student IS NULL), 0) AS unknown,
-                    COALESCE(SUM(is_banned = 1), 0) AS banned,
-                    COALESCE(SUM(substr(last_seen_at, 1, 19) >=
-                        strftime('%Y-%m-%dT%H:%M:%S', 'now', '-1 day')), 0) AS active_day,
-                    COALESCE(SUM(substr(last_seen_at, 1, 19) >=
-                        strftime('%Y-%m-%dT%H:%M:%S', 'now', '-7 days')), 0) AS active_week
+                    COUNT(*)                                              AS total,
+                    COALESCE(SUM(is_isfahan_student = 1), 0)              AS students,
+                    COALESCE(SUM(is_isfahan_student = 0), 0)              AS others,
+                    COALESCE(SUM(is_isfahan_student IS NULL), 0)          AS unknown,
+                    COALESCE(SUM(is_banned = 1), 0)                       AS banned,
+                    COALESCE(SUM(
+                        substr(last_seen_at, 1, 19) >= {day}), 0)          AS active_day,
+                    COALESCE(SUM(
+                        substr(last_seen_at, 1, 19) >= {week}), 0)         AS active_week,
+                    COALESCE(SUM(
+                        substr(last_seen_at, 1, 19) >= {month}), 0)        AS active_month,
+                    COALESCE(SUM(
+                        substr(created_at, 1, 19) >= {day}), 0)            AS new_day,
+                    COALESCE(SUM(
+                        substr(created_at, 1, 19) >= {week}), 0)           AS new_week,
+                    COALESCE(SUM(
+                        is_banned = 1
+                        AND substr(banned_at, 1, 19) >= {week}), 0)        AS banned_week
                 FROM users
-                """
+                """.format(**WINDOW_SQL)
             ).fetchone()
             return UserStats(
                 total=int(row["total"]),
@@ -237,6 +326,10 @@ class UsersRepository:
                 banned=int(row["banned"]),
                 active_last_day=int(row["active_day"]),
                 active_last_week=int(row["active_week"]),
+                active_last_month=int(row["active_month"]),
+                registered_last_day=int(row["new_day"]),
+                registered_last_week=int(row["new_week"]),
+                banned_last_week=int(row["banned_week"]),
             )
 
     @wrap_db_errors
