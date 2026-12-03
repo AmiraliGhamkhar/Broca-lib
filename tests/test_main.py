@@ -106,3 +106,61 @@ def test_run_reports_unusable_instance_lock(valid_env, monkeypatch):
     settings.lock_path.symlink_to(target)
     assert main_mod.main([]) == 2
     assert target.read_text() == "keep"
+
+
+def test_check_with_explicit_env_file(valid_env, tmp_path, monkeypatch, capsys):
+    env_values = valid_env()
+    for key in env_values:
+        monkeypatch.delenv(key, raising=False)
+    env_file = tmp_path / "prod.env"
+    env_file.write_text(
+        "\n".join(f"{key}={value}" for key, value in env_values.items()) + "\n",
+        encoding="utf-8",
+    )
+    assert main_mod.main(["--env-file", str(env_file), "--check"]) == 0
+    assert "Configuration OK" in capsys.readouterr().out
+
+
+def test_verify_db_missing_returns_2_without_creating_files(valid_env, monkeypatch, capsys):
+    env = valid_env()
+    _set_env(monkeypatch, env)
+    from broca_bot.config import load_settings
+
+    settings = load_settings(env)
+    assert not settings.data_dir.exists()
+    assert main_mod.main(["--verify-db"]) == 2
+    assert "missing or empty" in capsys.readouterr().err
+    assert not settings.data_dir.exists()
+
+
+def test_verify_db_ok_after_check(valid_env, monkeypatch, capsys):
+    env = valid_env()
+    _set_env(monkeypatch, env)
+    assert main_mod.main(["--check"]) == 0
+    capsys.readouterr()
+    assert main_mod.main(["--verify-db"]) == 0
+    assert "Database OK" in capsys.readouterr().out
+
+
+def test_verify_db_detects_foreign_key_error(valid_env, monkeypatch, capsys):
+    import sqlite3
+
+    from broca_bot.config import load_settings
+    from broca_bot.repositories import create_repositories
+    from broca_bot.repositories.database import Database
+
+    env = valid_env()
+    _set_env(monkeypatch, env)
+    assert main_mod.main(["--check"]) == 0
+    settings = load_settings(env)
+    repos = create_repositories(Database(settings.database_path))
+    category = repos.categories.create("c")
+    repos.documents.create(
+        title="orphan", file_name="a.pdf", stored_file_path="a.pdf", category_id=category.id
+    )
+    with sqlite3.connect(str(settings.database_path)) as conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("DELETE FROM categories WHERE id = ?", (category.id,))
+    capsys.readouterr()
+    assert main_mod.main(["--verify-db"]) == 2
+    assert "verification failed" in capsys.readouterr().err.lower()

@@ -1,8 +1,10 @@
 # Secrets & local config
 .env
 .env.*
-!.env.example
+*.env
 *.env.local
+!.env.example
+!deploy/broca.env.example
 
 # Telethon sessions (must never be committed)
 *.session

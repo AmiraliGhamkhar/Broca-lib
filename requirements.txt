@@ -1,1 +1,3 @@
+# Production runtime dependencies for Broca Library (Linux deployment).
+# Development and testing dependencies live in requirements-dev.txt.
 telethon>=1.36,<2.0

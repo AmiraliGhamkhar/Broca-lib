@@ -159,3 +159,45 @@ def test_custom_max_upload_size(valid_env):
 def test_invalid_max_upload_size(valid_env, value):
     with pytest.raises(ConfigError):
         load_settings(valid_env(BROCA_MAX_UPLOAD_MB=value))
+
+
+def test_load_settings_from_explicit_env_file(tmp_path, monkeypatch, valid_env):
+    env_values = valid_env()
+    for key in env_values:
+        monkeypatch.delenv(key, raising=False)
+    env_file = tmp_path / "broca.env"
+    env_file.write_text(
+        "\n".join(f"{key}={value}" for key, value in env_values.items()) + "\n",
+        encoding="utf-8",
+    )
+    settings = load_settings(env_file=env_file)
+    assert settings.api_id == int(env_values["API_ID"])
+    assert settings.data_dir == Path(env_values["BROCA_DATA_DIR"]).resolve()
+
+
+def test_load_settings_explicit_env_file_overridden_by_process_env(
+    tmp_path, monkeypatch, valid_env
+):
+    env_values = valid_env()
+    for key in env_values:
+        monkeypatch.delenv(key, raising=False)
+    env_file = tmp_path / "broca.env"
+    env_file.write_text(
+        "\n".join(f"{key}={value}" for key, value in env_values.items()) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    settings = load_settings(env_file=env_file)
+    assert settings.log_level == "DEBUG"
+
+
+def test_load_settings_missing_explicit_env_file_raises(tmp_path):
+    with pytest.raises(ConfigError, match="Environment file not found"):
+        load_settings(env_file=tmp_path / "missing.env")
+
+
+def test_load_settings_rejects_both_env_and_env_file(tmp_path, valid_env):
+    env_file = tmp_path / "broca.env"
+    env_file.write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="not both"):
+        load_settings(valid_env(), env_file=env_file)

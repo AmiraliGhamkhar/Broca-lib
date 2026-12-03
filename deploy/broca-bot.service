@@ -1,0 +1,29 @@
+[Unit]
+Description=Broca Library Telegram Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=broca
+Group=broca
+WorkingDirectory=/opt/broca-lib
+EnvironmentFile=/etc/broca/broca.env
+ExecStart=/opt/broca-lib/.venv/bin/python -m broca_bot
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=broca-bot
+
+# Optional extra isolation for full VM hosts (commented out by default because
+# some container-based Linux sandboxes block mount/tmp namespaces with 226/NAMESPACE):
+# NoNewPrivileges=yes
+# PrivateTmp=yes
+# ProtectSystem=strict
+# ReadWritePaths=/var/lib/broca
+
+[Install]
+WantedBy=multi-user.target

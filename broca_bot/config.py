@@ -131,17 +131,33 @@ def _normalize_channel(raw: str) -> str:
     return name
 
 
-def load_settings(env: Mapping[str, str] | None = None) -> Settings:
+def load_settings(
+    env: Mapping[str, str] | None = None,
+    *,
+    env_file: Path | None = None,
+) -> Settings:
     """Load and validate settings from *env* (default: process environment).
 
-    When *env* is omitted, a local ``.env`` file is loaded first and the
-    process environment is overlaid on top of it.
+    When *env* is omitted, *env_file* (or a local ``.env`` file when *env_file*
+    is omitted) is loaded first and the process environment is overlaid on top
+    of it.
 
     Raises:
-        ConfigError: with a human-readable list of every problem found.
+        ConfigError: with a human-readable list of every problem found, or when
+            an explicitly specified *env_file* cannot be read.
     """
+    if env is not None and env_file is not None:
+        raise ValueError("Specify either env or env_file, not both.")
     if env is None:
-        merged = dict(load_env_file(Path(".env")))
+        if env_file is not None:
+            if not env_file.is_file():
+                raise ConfigError(f"Environment file not found: {env_file}")
+            try:
+                merged = dict(load_env_file(env_file))
+            except OSError as exc:
+                raise ConfigError(f"Cannot read environment file {env_file}: {exc}") from exc
+        else:
+            merged = dict(load_env_file(Path(".env")))
         merged.update(os.environ)
         env = merged
 
