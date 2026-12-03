@@ -1,0 +1,14 @@
+[Unit]
+Description=Broca Library Daily SQLite Online Backup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=broca
+Group=broca
+WorkingDirectory=/opt/broca-lib
+EnvironmentFile=/etc/broca/broca.env
+ExecStart=/opt/broca-lib/.venv/bin/python -m broca_bot --backup --backup-retain 14
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=broca-backup

@@ -9,6 +9,7 @@ import signal
 import sqlite3
 import sys
 from contextlib import suppress
+from pathlib import Path
 
 from telethon.errors import RPCError
 
@@ -51,6 +52,17 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--backup",
         action="store_true",
         help="create a verified online SQLite backup without connecting to Telegram",
+    )
+    action.add_argument(
+        "--verify-db",
+        action="store_true",
+        help="verify SQLite integrity and foreign keys without initializing or connecting",
+    )
+    parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=None,
+        help="path to an environment file to load before reading settings",
     )
     parser.add_argument(
         "--backup-retain",
@@ -154,10 +166,44 @@ def _install_signal_handlers(stop: asyncio.Event) -> list[signal.Signals]:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     try:
-        settings = load_settings()
+        settings = load_settings(env_file=args.env_file)
     except ConfigError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+
+    if args.verify_db:
+        setup_logging(settings, log_to_file=False)
+        database = Database(settings.database_path)
+        if not settings.database_path.is_file() or settings.database_path.stat().st_size == 0:
+            print(
+                f"Database file is missing or empty: {settings.database_path}",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            integrity = database.integrity_check()
+            with database.connection() as conn:
+                foreign_keys = [tuple(row) for row in conn.execute("PRAGMA foreign_key_check")]
+            version = database.schema_version()
+        except (OSError, sqlite3.Error) as exc:
+            logger.error("database verification failed: %s", exc)
+            return 2
+        if integrity != ["ok"] or foreign_keys:
+            logger.error(
+                "database verification failed",
+                extra={"integrity": integrity, "foreign_keys": foreign_keys},
+            )
+            print(
+                f"Database verification failed (integrity={integrity}, "
+                f"foreign_keys={len(foreign_keys)})",
+                file=sys.stderr,
+            )
+            return 2
+        print(
+            f"Database OK (schema v{version}, integrity=ok, foreign_keys=0): "
+            f"{settings.database_path}"
+        )
+        return 0
 
     try:
         ensure_data_dirs(settings)

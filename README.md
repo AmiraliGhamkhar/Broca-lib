@@ -9,9 +9,11 @@ Linux sandbox with a single direct runtime dependency (Telethon).
 - Student status is **self-declared**, never official identity verification.
 - Implementation plan & roadmap: [docs/PLAN.md](docs/PLAN.md)
 - **Admin panel manual: [docs/ADMIN.md](docs/ADMIN.md)**
+- **Production deployment guide (Persian / Altare Sandbox): [docs/DEPLOYMENT_FA.md](docs/DEPLOYMENT_FA.md)**
+- **Deployment templates (`systemd` / `supervisor` / env): [deploy/README.md](deploy/README.md)**
 - Engineering and security findings: [docs/AUDIT.md](docs/AUDIT.md)
 
-**Status: Phase 9 audit fixes implemented** — foundation, bot skeleton, SQLite data layer,
+**Status: Phase 10 deployment preparation implemented** — foundation, bot skeleton, SQLite data layer,
 user onboarding (registration, mandatory channel membership, self-declared
 student status), the full library browsing & document-delivery system, admin
 **document upload & file management**, the complete **Telegram admin panel**
@@ -285,15 +287,22 @@ running `--check` or starting the new version: both may migrate the schema.
 ## Running
 
 ```bash
-python -m broca_bot --check   # validate config + initialize DB, no Telegram connection
-python -m broca_bot --backup  # create a verified online SQLite snapshot
-python -m broca_bot           # start the bot
-broca-bot                     # same, if installed with `pip install -e .`
+python -m broca_bot --check      # validate config + initialize DB, no Telegram connection
+python -m broca_bot --verify-db  # check SQLite integrity and foreign keys without migrating
+python -m broca_bot --backup     # create a verified online SQLite snapshot
+python -m broca_bot              # start the bot
+broca-bot                        # same, if installed with `pip install -e .`
 ```
+
+All CLI commands also accept `--env-file /etc/broca/broca.env` to load an
+external production environment file explicitly.
 
 On startup the database schema is created automatically if missing. Stop with
 `Ctrl-C` or `SIGTERM` for a clean shutdown (exit `0`). A `Procfile`
-(`worker: python -m broca_bot`) is included for process managers.
+(`worker: python -m broca_bot`) and production Linux service templates under
+[`deploy/`](deploy/README.md) (`systemd` and `supervisor`) are included. For the
+complete Altare Sandbox (Ubuntu 24.04) production installation, backup/restore,
+and verification guide in Persian, see [docs/DEPLOYMENT_FA.md](docs/DEPLOYMENT_FA.md).
 
 ## Backup and restore
 
@@ -418,6 +427,8 @@ handler workflow end-to-end including non-admin rejection and forged IDs.
 ## Roadmap
 
 Phases 0–8 provide the bot, library, moderation and admin panel. Phase 9 adds
-the audit fixes and online database snapshots. Deployment-specific supervisor
-configuration, scheduled off-host backups and a live Telegram smoke test remain
-operator responsibilities; see [docs/AUDIT.md](docs/AUDIT.md).
+the audit fixes and online database snapshots. Phase 10 prepares Linux
+production deployment for Altare Sandbox (`deploy/` service templates,
+`--env-file`/`--verify-db` CLI options, and the complete Persian deployment
+guide in [docs/DEPLOYMENT_FA.md](docs/DEPLOYMENT_FA.md)); live server setup and
+Telegram verification on the target Altare Sandbox remain operator steps.
