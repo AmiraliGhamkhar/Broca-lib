@@ -10,14 +10,17 @@ Linux sandbox with a single runtime dependency.
 - Implementation plan & roadmap: [docs/PLAN.md](docs/PLAN.md)
 - **Admin panel manual: [docs/ADMIN.md](docs/ADMIN.md)**
 
-**Status: Phase 7 complete** — foundation, bot skeleton, SQLite data layer,
+**Status: Phase 8 complete** — foundation, bot skeleton, SQLite data layer,
 user onboarding (registration, mandatory channel membership, self-declared
 student status), the full library browsing & document-delivery system, admin
 **document upload & file management**, the complete **Telegram admin panel**
 (category management, document governance, user administration, statistics, and
-an auditable action log), and **user moderation with SQL-backed statistics**:
-bans enforced on every message and callback path, profiles with ban metadata,
-and aggregate dashboards that never load a table into Python.
+an auditable action log), **user moderation with SQL-backed statistics** (bans
+enforced on every message and callback path, profiles with ban metadata, and
+aggregate dashboards that never load a table into Python), and a **unified end
+user experience**: one Persian flow from `/start` to a delivered file, one
+button vocabulary, no duplicate menus, and delivery validated against the
+database immediately before the file is sent.
 
 ## What works
 
@@ -26,7 +29,9 @@ and aggregate dashboards that never load a table into Python.
 - Telethon bot client with a persistent session stored outside the repository.
 - Clean startup, `SIGINT`/`SIGTERM` handling, graceful shutdown.
 - Cross-process single-instance lock; structured JSON logging (`Asia/Tehran`).
-- Minimal handlers: `/start`, `/help`, `/membership`, `/library`, `/admin`.
+- Minimal handlers: `/start`, `/help`, `/library`, `/admin` (plus the persistent
+  «📚 ورود به کتابخانه» reply button; access re-checks are an inline button, not a
+  separate command).
 - `--check` mode to validate configuration without connecting to Telegram.
 
 **Phase 2 — SQLite data layer**
@@ -130,7 +135,7 @@ and aggregate dashboards that never load a table into Python.
 
 **Phase 7 — moderation & statistics**
 - **Bans block everything.** A ban is checked server-side *before* any feature
-  code runs, on both transports: `/start`, `/help`, `/library`, `/membership`,
+  code runs, on both transports: `/start`, `/help`, `/library`,
   every library callback (navigation *and* delivery) and the onboarding
   callbacks. The user sees a Persian ban screen with the stored reason and date.
   Unbanning restores access on the very next interaction — there is no cached
@@ -153,7 +158,39 @@ and aggregate dashboards that never load a table into Python.
   a substring query returns a counted, paginated list whose query survives
   opening a result and paging back.
 
-Not implemented yet: deployment hardening/backups (Phase 8).
+**Phase 8 — the integrated experience**
+- **One flow, end to end:** `/start` → ban check → channel membership →
+  student status → library → category → term → subject → file → delivery, in
+  Persian with consistent buttons.
+- **Delivery is re-validated at send time.** Immediately before a file is sent,
+  the bot re-reads ban state, live membership, student status, the document's
+  active flag, **its category chain (itself and every ancestor)** and the access
+  level. A withdrawn file, a hidden branch, a revoked student status, a lost
+  membership or a new ban all stop delivery even from a keyboard rendered
+  moments earlier.
+- **Anti-replay.** A press claims a per-user, per-document slot; repeats inside
+  a short cooldown (double taps, held fingers, replayed callbacks) are refused
+  and never inflate download counts. A failed send releases the slot so a
+  legitimate retry is not punished.
+- **Navigation rules.** Every nested screen has «🔙 بازگشت» and «🏠 خانه»; the
+  home screen has neither (nothing is above it). Long category lists and
+  document lists are paginated independently.
+- **No duplicate menus.** The admin panel is a single level (the extra
+  «مدیریت محتوا» list that only relinked to other sections is gone), button
+  labels are unique (enforced by a test), and copy that names a button must use
+  its exact label (also enforced by a test).
+- **Clear empty states** for an empty library, an empty category, no search
+  results, and no activity.
+- **Expired/stale callbacks** answer visibly with one press back to the top
+  instead of silently failing.
+- **Text rendering is escaped and parsed by the same rule.** Every outbound
+  message goes through one sender (`handlers/rendering.py`) that escapes `<`,
+  `>` and `&` and sets `parse_mode="html"` in the same call, so a category named
+  «A & B» or a description containing `<` reaches the user verbatim — never as
+  `&amp;` and never silently dropped. Callback popups stay unescaped because
+  Telegram shows them literally.
+
+Not implemented yet: deployment hardening/backups (Phase 9).
 
 > **Telegram setup:** add the bot as an **administrator of @BrocaMed** so it can
 > verify membership. No extra admin permissions (posting, deleting, etc.) are
@@ -182,7 +219,7 @@ Broca-lib/
 │   │   └── __init__.py         # Repositories container / factory
 │   ├── keyboards/{user,library,admin}.py
 │   └── utils/{env_file,paths,single_instance,timestamps}.py
-├── tests/                      # 436 tests, no network
+├── tests/                      # 473 tests, no network
 ├── docs/PLAN.md  docs/ADMIN.md
 ├── requirements.txt  requirements-dev.txt  pyproject.toml
 ├── .env.example  .gitignore  Procfile
@@ -287,7 +324,7 @@ $BROCA_DATA_DIR/              # recommended production root: /var/lib/broca
 ## Testing & linting
 
 ```bash
-python -m pytest -q           # 436 tests, no network required
+python -m pytest -q           # 473 tests, no network required
 ruff check broca_bot tests
 ```
 

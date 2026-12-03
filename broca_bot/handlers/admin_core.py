@@ -12,9 +12,9 @@ one place where:
   says whether the message must be edited in place or re-sent.
 * **Multi-step prompts** use one :class:`PromptManager` (a tiny in-memory state
   registry) instead of a bespoke state machine per feature. Prompt text is
-  always re-filtered through :func:`texts._plain_text` before it reaches
-  ``parse_mode`` so an admin echoing a note/description cannot trigger
-  Telegram's entity parser (which would render raw HTML or fail).
+  always re-filtered through :func:`broca_bot.handlers.rendering.send_text`
+  before it reaches ``parse_mode`` so an admin echoing a note/description cannot
+  trigger Telegram's entity parser (which would render raw HTML or fail).
 """
 
 from __future__ import annotations
@@ -25,10 +25,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from telethon import TelegramClient, events
-from telethon.errors import RPCError
 
 from broca_bot import texts
 from broca_bot.config import Settings
+from broca_bot.handlers.rendering import answer, send_text
 from broca_bot.keyboards import admin as kbd
 from broca_bot.services.admin_common import AdminAuthorizationError, AdminError
 
@@ -328,7 +328,7 @@ class AdminPresenter:
         try:
             result = await handler(event, prompt)
         except AdminAuthorizationError:
-            await event.reply(texts.ADMIN_ONLY)
+            await send_text(event, texts.ADMIN_ONLY)
             return False
         except AdminError as exc:
             await self.reply(event, Screen("⚠️ " + _error_message(self.error_text, exc),
@@ -337,7 +337,7 @@ class AdminPresenter:
         except Exception:
             logger.exception("admin message handler failed")
             if not quiet:
-                await event.reply(texts.ADMIN_ERROR)
+                await send_text(event, texts.ADMIN_ERROR)
             return False
         if result is None:
             return None
@@ -349,7 +349,7 @@ class AdminPresenter:
             result = Render(result)
         screen = result.screen
         if screen.alert is not None:
-            await event.answer(screen.alert, alert=True)
+            await answer(event, screen.alert, alert=True)
             if not screen.text:
                 return
         else:
@@ -359,15 +359,10 @@ class AdminPresenter:
     # --- rendering ------------------------------------------------------
 
     async def show(self, event, screen: Screen, *, edit: bool = True) -> None:
-        text = texts._plain_text(screen.text)
-        if edit:
-            try:
-                await event.edit(text, buttons=screen.buttons)
-                return
-            except RPCError as exc:
-                # "message is not modified" is harmless; anything else retries flat.
-                logger.debug("admin edit failed (%s); replying instead", exc)
-        await event.reply(text, buttons=screen.buttons)
+        # Shared sender: escapes for HTML *and* sets parse_mode, so an admin
+        # entering "<" sees a literal character rather than a dropped tag or a
+        # visible "&amp;". See handlers/rendering.py.
+        await send_text(event, screen.text, buttons=screen.buttons, edit=edit)
 
     async def reply(self, event, screen: Screen) -> None:
         await self.show(event, screen, edit=False)

@@ -109,8 +109,10 @@ async def test_library_command_is_blocked(client, banned_user):
     assert texts.BANNED in only_text(event)
 
 
-async def test_membership_command_is_blocked(client, banned_user):
-    event = await message(client, "/membership")
+async def test_library_button_is_blocked(client, banned_user):
+    """The persistent reply button is a message path too, so it is gated."""
+    event = FakeEvent(sender_id=BANNED, text=texts.LIBRARY_BUTTON)
+    await find_message_handler(client, texts.LIBRARY_BUTTON)(event)
     assert texts.BANNED in only_text(event)
 
 

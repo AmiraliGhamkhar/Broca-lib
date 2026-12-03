@@ -85,7 +85,8 @@ dashboard. Open it with `/admin`. Only the Telegram IDs listed in `ADMIN_IDS`
   confirmation; `✅ رفع مسدودی` confirms before applying. The profile then shows
   the reason and the ban date.
 - **What a ban blocks.** The check runs *before* feature code on every ordinary
-  path — `/start`, `/help`, `/library`, `/membership`, all library callbacks
+  path — `/start`, `/help`, `/library`, the persistent library reply button, all
+  library callbacks
   (navigation and delivery) and the onboarding callbacks. The user receives a
   Persian ban screen with the reason; no file is sent and no download is
   counted. Unbanning restores access on the next interaction.

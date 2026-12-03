@@ -6,7 +6,7 @@ JOIN_SCREEN = (
     "📚 به کتابخانه بروکا خوش آمدید.\n\n"
     "برای استفاده از کتابخانه، عضویت در کانال بروکا الزامی است:\n"
     "{channel_url}\n\n"
-    "پس از عضویت، دکمهٔ «بررسی عضویت» را بزنید."
+    "پس از عضویت، دکمهٔ «✅ بررسی دسترسی» را بزنید."
 )
 
 MEMBERSHIP_UNVERIFIABLE = (
@@ -27,11 +27,11 @@ STUDENT_NO_BUTTON = "خیر، دانشجوی علوم پزشکی اصفهان ن
 READY_FULL = (
     "✅ بر اساس اعلام شما، دانشجوی دانشگاه علوم پزشکی اصفهان هستید.\n"
     "شما به کل کتابخانه دسترسی دارید.\n\n"
-    "برای ورود، از دستور /library استفاده کنید."
+    "برای شروع، دکمهٔ «📚 ورود به کتابخانه» را بزنید."
 )
 READY_PUBLIC = (
     "✅ ثبت شد. شما به بخش عمومی کتابخانه (خلاصه‌ها و مرورها) دسترسی دارید.\n\n"
-    "برای ورود، از دستور /library استفاده کنید."
+    "برای شروع، دکمهٔ «📚 ورود به کتابخانه» را بزنید."
 )
 
 BANNED = (
@@ -50,6 +50,8 @@ LIBRARY_ACCESS_FULL = "کامل (دانشجویی)"
 LIBRARY_ACCESS_PUBLIC = "عمومی"
 LIBRARY_CATEGORY_HEADER = "📚 {name}"
 LIBRARY_CATEGORY_COUNTS = "\n\n📄 {total} فایل — صفحهٔ {page}/{total_pages}"
+LIBRARY_SUBCATEGORY_COUNTS = "\n\n🗂 زیردسته‌ها: {total} — صفحهٔ {page}/{total_pages}"
+LIBRARY_PAGE_LINE = "\n\n📄 صفحهٔ {page}/{total_pages}"
 LIBRARY_EMPTY_CATEGORY = "\n\nاین دسته‌بندی هنوز فایل یا زیردسته‌ای ندارد."
 LIBRARY_EMPTY_HOME = "\n\nکتابخانه هنوز دسته‌بندی‌ای ندارد."
 LIBRARY_CATEGORY_NOT_FOUND = "این دسته‌بندی یافت نشد یا غیرفعال است."
@@ -57,17 +59,22 @@ LIBRARY_DOC_NOT_AVAILABLE = "این فایل در حال حاضر در دستر�
 LIBRARY_ACCESS_DENIED = "شما به این فایل دسترسی ندارید."
 LIBRARY_DELIVERY_ERROR = "در ارسال فایل خطایی رخ داد. لطفاً دوباره تلاش کنید."
 LIBRARY_DOWNLOAD_CAPTION = "📄 {title}"
+LIBRARY_REPEATED_ALERT = "⏳ این فایل همین لحظه ارسال شد. لطفاً کمی بعد دوباره تلاش کنید."
 
 # --- Help / admin -----------------------------------------------------------
 
+# One short guide: the replies below are buttons, so the text stays a pointer
+# instead of repeating the whole command list (and never duplicates a menu).
 HELP = (
-    "دستورهای کتابخانه بروکا:\n\n"
-    "/start — شروع و بررسی دسترسی\n"
-    "/help — نمایش این راهنما\n"
-    "/membership — بررسی عضویت در کانال\n"
-    "/library — ورود به کتابخانه\n"
-    "/admin — پنل مدیریت (ویژهٔ مدیران)"
+    "📚 راهنمای کتابخانه بروکا\n\n"
+    "برای ورود به کتابخانه دکمهٔ «📚 ورود به کتابخانه» را بزنید یا /library را "
+    "بفرستید.\n"
+    "برای بررسی دوبارهٔ دسترسی، دکمهٔ «✅ بررسی دسترسی» را در پیام‌های کتابخانه "
+    "بزنید.\n\n"
+    "مدیران: /admin"
 )
+CHECK_ACCESS_BUTTON = "✅ بررسی دسترسی"
+WELCOME_BACK = "📚 کتابخانه بروکا\n\nاز دکمه‌های زیر استفاده کنید."
 
 ADMIN_ONLY = "⛔ این دستور ویژهٔ مدیران کتابخانه است."
 
@@ -87,7 +94,6 @@ ADMIN_PANEL = (
 ADMIN_USERS_BUTTON = "👤 مدیریت کاربران"
 ADMIN_CATEGORIES_BUTTON = "🗂 مدیریت دسته‌بندی‌ها"
 ADMIN_DOCUMENTS_BUTTON = "📄 مدیریت جزوات و فایل‌ها"
-ADMIN_CONTENT_BUTTON = "📝 مدیریت محتوا"
 ADMIN_STATS_BUTTON = "📊 آمار"
 ADMIN_AUDIT_BUTTON = "🧾 گزارش اقدامات"
 ADMIN_EXIT = "شما از پنل مدیریت خارج شدید. برای بازگشت /admin را بفرستید."
@@ -132,8 +138,6 @@ CATEGORY_RENAME_BUTTON = "✏️ تغییر نام"
 CATEGORY_DESCRIPTION_BUTTON = "📝 توضیحات"
 CATEGORY_MOVE_BUTTON = "↔️ تغییر والد"
 CATEGORY_ORDER_BUTTON = "🔢 ترتیب"
-CATEGORY_DEACTIVATE_BUTTON = "🚫 غیرفعال‌سازی"
-CATEGORY_ACTIVATE_BUTTON = "✅ فعال‌سازی"
 CATEGORY_DELETE_BUTTON = "🗑 حذف دسته"
 CATEGORY_RENAME_PROMPT = "✏️ نام جدید دسته‌بندی را وارد کنید."
 CATEGORY_DESCRIPTION_PROMPT = "📝 توضیحات جدید را وارد کنید (برای حذف توضیحات، «-» بفرستید)."
@@ -167,7 +171,7 @@ CATEGORY_DELETE_BLOCKED = (
 
 DOCUMENT_MENU = "📄 مدیریت جزوات و فایل‌ها\n\nیکی از گزینه‌ها را انتخاب کنید."
 DOCUMENT_ADD_BUTTON = "➕ افزودن فایل"
-DOCUMENT_BROWSE_BUTTON = "📄 فهرست فایل‌ها"
+DOCUMENT_BROWSE_BUTTON = "📋 فهرست فایل‌ها"
 DOCUMENT_SEARCH_BUTTON = "🔍 جستجوی عنوان"
 DOCUMENT_REVIEW_BUTTON = "♻️ بازگرداندن فایل‌های غیرفعال"
 DOCUMENT_SEARCH_PROMPT = "🔍 بخشی از عنوان فایل را بنویسید."
@@ -193,7 +197,6 @@ DOCUMENT_REVIEW_EMPTY = "✅ هیچ فایل غیرفعالی وجود ندار�
 # --- Buttons / callback data ------------------------------------------------
 
 JOIN_CHANNEL_BUTTON = "📢 عضویت در کانال بروکا"
-CHECK_MEMBERSHIP_BUTTON = "✅ بررسی عضویت"
 LIBRARY_BUTTON = "📚 ورود به کتابخانه"
 BACK_BUTTON = "🔙 بازگشت"
 HOME_BUTTON = "🏠 خانه"
@@ -209,7 +212,6 @@ ADMIN_CALLBACK_PREFIX = b"broca:adm:"
 
 # --- Admin file management (Phase 5) ----------------------------------------
 
-ADMIN_FILES_MENU = "📁 مدیریت فایل‌ها\n\nیکی از گزینه‌ها را انتخاب کنید."
 
 UPLOAD_SELECT_CATEGORY = "➕ افزودن فایل\n\nدسته‌بندی فایل را انتخاب کنید."
 UPLOAD_NO_CATEGORIES = "هیچ دسته‌بندی فعالی وجود ندارد. ابتدا یک دسته‌بندی بسازید."
@@ -228,7 +230,6 @@ UPLOAD_SELECT_MATERIAL = "🗂 نوع محتوا را انتخاب کنید."
 UPLOAD_SELECT_ACCESS = "🔒 سطح دسترسی را انتخاب کنید."
 UPLOAD_CONFIRM = "✅ تأیید نهایی\n\n{summary}\n\nفایل ذخیره شود؟"
 UPLOAD_CONFIRM_BUTTON = "✅ تأیید و ذخیره"
-UPLOAD_CANCEL_BUTTON = "❌ لغو"
 UPLOAD_SUCCESS = "✅ فایل «{title}» با موفقیت ذخیره شد."
 UPLOAD_SUMMARY = (
     "عنوان: {title}\n"
@@ -506,24 +507,18 @@ ADMIN_ERROR_MESSAGES = {
 
 
 def _plain_text(text: str) -> str:
-    """Make arbitrary text safe for Telegram's entity parser.
+    """Escape ``&``, ``<`` and ``>`` for Telegram's HTML parser.
 
-    Messages are sent with ``parse_mode="html"``, so any ``<``, ``>`` or ``&``
-    — including admin-entered titles, descriptions, notes, and usernames that
-    are echoed back — must be escaped or Telegram fails to parse them.
-    ``@usernames`` are left intact: they are plain text to the HTML parser and
-    are exactly what an operator needs to recognise a user.
+    Messages are sent with ``parse_mode="html"`` (see
+    :mod:`broca_bot.handlers.rendering`), so any ``<``, ``>`` or ``&`` — including
+    category names, document titles, descriptions, notes and usernames echoed
+    back from the database — must be escaped or Telegram drops the content (or
+    rejects the message). ``@usernames`` are left intact: they are plain text to
+    the HTML parser and are exactly what an operator needs to recognise a user.
     """
     if not text:
         return text
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-CONTENT_MENU = (
-    "📝 مدیریت محتوا\n\n"
-    "دسته‌بندی‌ها و متادیتای فایل‌ها (عنوان، نوع محتوا، سطح دسترسی) از این بخش "
-    "مدیریت می‌شود. برای تغییر فایل‌ها به بخش «مدیریت جزوات و فایل‌ها» بروید.\n"
-    "برای افزودن فایل جدید از همان بخش «افزودن فایل» را بزنید."
-)
 
 USER_SEARCH_RESULTS = "🔎 نتایج جستجو برای «{query}» — صفحهٔ {page}/{total_pages} ({total} کاربر)"
 USER_SEARCH_EMPTY = "کاربری با «{query}» یافت نشد."
@@ -535,3 +530,30 @@ USER_FILTER_LABELS = {
     "students": "🎓 دانشجویان",
     "search": "🔎 نتایج جستجو",
 }
+
+
+def escaped(text: str) -> str:
+    """Idempotent HTML escaping for outbound messages.
+
+    Calling this twice must not double-escape: ``&`` is handled last so an
+    already escaped ``&lt;`` is left byte-for-byte alone. This makes it safe for
+    the single send path to escape every message, whether or not a caller
+    already escaped its own interpolated values.
+    """
+    if not text:
+        return text
+    # Protect existing entities, then escape the bare characters.
+    sentinel = "\x00AMP\x00"
+    protected = (
+        text.replace("&amp;", sentinel)
+        .replace("&lt;", sentinel + "lt;")
+        .replace("&gt;", sentinel + "gt;")
+    )
+    protected = (
+        protected.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    )
+    return (
+        protected.replace(sentinel + "lt;", "&lt;")
+        .replace(sentinel + "gt;", "&gt;")
+        .replace(sentinel, "&amp;")
+    )

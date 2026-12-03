@@ -44,7 +44,6 @@ def register_handlers(
         admin_stats,
         admin_users,
         library,
-        membership,
         onboarding,
         start,
     )
@@ -77,7 +76,6 @@ def register_handlers(
 
     start.register(client, settings, onboarding_service, moderation_service)
     onboarding.register(client, settings, onboarding_service, moderation_service)
-    membership.register(client, settings, onboarding_service, moderation_service)
     library.register(client, settings, library_service, storage, moderation_service)
 
     # The admin panel: core routes first (panel, menus, callback/message

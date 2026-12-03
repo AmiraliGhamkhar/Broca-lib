@@ -45,6 +45,34 @@ class CategoriesRepository:
             return Category.from_row(row) if row else None
 
     @wrap_db_errors
+    def is_visible(self, category_id: int) -> bool:
+        """Whether a category and **every ancestor** exist and are active.
+
+        One recursive-CTE query, so "is this document reachable in the library?"
+        is answered by the database rather than by trusting the caller. A
+        deactivated parent hides its whole subtree from users, so a document
+        filed under it must not be deliverable even by direct ID.
+        """
+        with self._db.connection() as conn:
+            row = conn.execute(
+                """
+                WITH RECURSIVE chain(id, parent_id, is_active) AS (
+                    SELECT id, parent_id, is_active FROM categories WHERE id = ?
+                    UNION ALL
+                    SELECT c.id, c.parent_id, c.is_active
+                    FROM categories c
+                    JOIN chain ON c.id = chain.parent_id
+                )
+                SELECT
+                    COUNT(*)                                  AS depth,
+                    COALESCE(MIN(is_active), 0)               AS all_active
+                FROM chain
+                """,
+                (category_id,),
+            ).fetchone()
+            return bool(row["depth"]) and bool(row["all_active"])
+
+    @wrap_db_errors
     def list_roots(self, *, active_only: bool = True) -> list[Category]:
         return self._list_children(None, active_only=active_only)
 

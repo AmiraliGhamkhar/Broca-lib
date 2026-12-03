@@ -164,7 +164,7 @@ async def test_cancel_upload(client, repos):
     category = repos.categories.create("c")
     await start_upload(client, category.id)
     event = await click(client, b"broca:adm:cancel")
-    assert texts.ADMIN_FILES_MENU in event.edits[0][0]
+    assert texts.DOCUMENT_MENU in event.edits[0][0]
 
 
 # --- document management -----------------------------------------------------

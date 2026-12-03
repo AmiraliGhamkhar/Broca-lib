@@ -97,7 +97,6 @@ async def test_admin_command_shows_full_main_menu(client, settings):
         b"broca:adm:users",
         b"broca:adm:categories",
         b"broca:adm:documents",
-        b"broca:adm:content",
         b"broca:adm:stats",
         b"broca:adm:audit",
     } <= data
@@ -166,10 +165,16 @@ async def test_main_menu_navigation(client):
     assert texts.DOCUMENT_MENU in screen_of(documents)
     users = await click(client, b"broca:adm:users")
     assert texts.USER_MENU in screen_of(users)
-    content = await click(client, b"broca:adm:content")
-    assert texts.CONTENT_MENU in screen_of(content)
     panel = await click(client, b"broca:adm:panel")
     assert "پنل مدیریت" in screen_of(panel)
+
+
+async def test_panel_has_no_duplicate_submenus(client):
+    """Phase 8: every panel button opens a *distinct* section."""
+    event = await click(client, b"broca:adm:panel")
+    data = [b.type.data for row in (event.edits or event.replies)[0][1] or [] for b in row]
+    assert len(data) == len(set(data))
+    assert b"broca:adm:content" not in data
 
 
 async def test_unknown_callback_recovers_to_panel(client):

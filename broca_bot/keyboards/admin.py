@@ -51,7 +51,6 @@ def panel_keyboard() -> list[list[Button]]:
         [Button.inline(texts.ADMIN_USERS_BUTTON, cb("users"))],
         [Button.inline(texts.ADMIN_CATEGORIES_BUTTON, cb("categories"))],
         [Button.inline(texts.ADMIN_DOCUMENTS_BUTTON, cb("documents"))],
-        [Button.inline(texts.ADMIN_CONTENT_BUTTON, cb("content"))],
         [Button.inline(texts.ADMIN_STATS_BUTTON, cb("stats"))],
         [Button.inline(texts.ADMIN_AUDIT_BUTTON, cb("audit"))],
     ]
@@ -133,11 +132,11 @@ def category_detail_keyboard(detail) -> list[list[Button]]:
     ]
     if category.is_active:
         rows.append(
-            [Button.inline(texts.CATEGORY_DEACTIVATE_BUTTON, cb("catoff", doc_id))]
+            [Button.inline(texts.DEACTIVATE_BUTTON, cb("catoff", doc_id))]
         )
     else:
         rows.append(
-            [Button.inline(texts.CATEGORY_ACTIVATE_BUTTON, cb("catoff", doc_id))]
+            [Button.inline(texts.ACTIVATE_BUTTON, cb("catoff", doc_id))]
         )
     rows.append([Button.inline(texts.CATEGORY_DELETE_BUTTON, cb("catdel", doc_id))])
     rows.append(
@@ -269,7 +268,7 @@ def upload_category_keyboard(
 ) -> list[list[Button]]:
     rows = [[Button.inline(opt.label, cb("upcat", opt.id))] for opt in options]
     _append(rows, _pagination(page, total_pages, lambda p: cb("addpg", p)))
-    rows.append([Button.inline(texts.UPLOAD_CANCEL_BUTTON, cb("cancel"))])
+    rows.append([Button.inline(texts.ADMIN_CANCEL_BUTTON, cb("cancel"))])
     return rows
 
 
@@ -286,7 +285,7 @@ def upload_material_keyboard() -> list[list[Button]]:
     rows = [
         [Button.inline(texts.MATERIAL_TYPE_LABELS[m], cb("upmat", m))] for m in MATERIAL_TYPES
     ]
-    rows.append([Button.inline(texts.UPLOAD_CANCEL_BUTTON, cb("cancel"))])
+    rows.append([Button.inline(texts.ADMIN_CANCEL_BUTTON, cb("cancel"))])
     return rows
 
 
@@ -303,7 +302,7 @@ def upload_access_keyboard() -> list[list[Button]]:
     rows = [
         [Button.inline(texts.ACCESS_LEVEL_LABELS[a], cb("upacc", a))] for a in ACCESS_LEVELS
     ]
-    rows.append([Button.inline(texts.UPLOAD_CANCEL_BUTTON, cb("cancel"))])
+    rows.append([Button.inline(texts.ADMIN_CANCEL_BUTTON, cb("cancel"))])
     return rows
 
 
@@ -319,14 +318,14 @@ def edit_access_keyboard(document_id: int) -> list[list[Button]]:
 def description_keyboard() -> list[list[Button]]:
     return [
         [Button.inline(texts.UPLOAD_SKIP_BUTTON, cb("upskip"))],
-        [Button.inline(texts.UPLOAD_CANCEL_BUTTON, cb("cancel"))],
+        [Button.inline(texts.ADMIN_CANCEL_BUTTON, cb("cancel"))],
     ]
 
 
 def confirm_upload_keyboard() -> list[list[Button]]:
     return [
         [Button.inline(texts.UPLOAD_CONFIRM_BUTTON, cb("upok"))],
-        [Button.inline(texts.UPLOAD_CANCEL_BUTTON, cb("cancel"))],
+        [Button.inline(texts.ADMIN_CANCEL_BUTTON, cb("cancel"))],
     ]
 
 
@@ -450,15 +449,6 @@ def user_confirm_keyboard(
 
 
 # --- content / stats / audit ------------------------------------------------
-
-
-def content_menu_keyboard() -> list[list[Button]]:
-    """'مدیریت محتوا': taxonomy editing (categories) + document metadata."""
-    return [
-        [Button.inline(texts.ADMIN_CATEGORIES_BUTTON, cb("categories"))],
-        [Button.inline(texts.ADMIN_DOCUMENTS_BUTTON, cb("documents"))],
-        [Button.inline(texts.ADMIN_BACK_TO_PANEL, cb("panel"))],
-    ]
 
 
 def stats_keyboard() -> list[list[Button]]:

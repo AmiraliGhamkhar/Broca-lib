@@ -113,7 +113,7 @@ async def test_category_callback_shows_subcategories_and_back_home(wired, repos)
     client, _ = wired
     ids = seed(repos)
     make_user(repos, 42, student=True)
-    data = f"broca:lib:cat:{ids['t1'].id}:0".encode()
+    data = f"broca:lib:cat:{ids['t1'].id}:0:0".encode()
     event = FakeCallbackEvent(sender_id=42, data=data)
     await find_callback_handler(client, data)(event)
     text, buttons = event.edits[0]
@@ -124,15 +124,15 @@ async def test_category_callback_shows_subcategories_and_back_home(wired, repos)
     last = rows[-1]
     assert texts.BACK_BUTTON in [t for t, _ in last]
     assert texts.HOME_BUTTON in [t for t, _ in last]
-    assert f"broca:lib:cat:{ids['root'].id}:0".encode() in all_data(buttons)  # back -> parent
-    assert b"broca:lib:home" in all_data(buttons)
+    assert f"broca:lib:cat:{ids['root'].id}:0:0".encode() in all_data(buttons)  # back -> parent
+    assert b"broca:lib:home:0" in all_data(buttons)
 
 
 async def test_category_callback_lists_documents_for_student(wired, repos):
     client, _ = wired
     ids = seed(repos)
     make_user(repos, 42, student=True)
-    data = f"broca:lib:cat:{ids['anatomy'].id}:0".encode()
+    data = f"broca:lib:cat:{ids['anatomy'].id}:0:0".encode()
     event = FakeCallbackEvent(sender_id=42, data=data)
     await find_callback_handler(client, data)(event)
     _text, buttons = event.edits[0]
@@ -144,7 +144,7 @@ async def test_category_callback_hides_restricted_for_non_student(wired, repos):
     client, _ = wired
     ids = seed(repos)
     make_user(repos, 42, student=False)
-    data = f"broca:lib:cat:{ids['anatomy'].id}:0".encode()
+    data = f"broca:lib:cat:{ids['anatomy'].id}:0:0".encode()
     event = FakeCallbackEvent(sender_id=42, data=data)
     await find_callback_handler(client, data)(event)
     _text, buttons = event.edits[0]
@@ -155,12 +155,12 @@ async def test_category_callback_hides_restricted_for_non_student(wired, repos):
 async def test_missing_category_callback_shows_not_found(wired, repos):
     client, _ = wired
     make_user(repos, 42, student=True)
-    data = b"broca:lib:cat:999999:0"
+    data = b"broca:lib:cat:999999:0:0"
     event = FakeCallbackEvent(sender_id=42, data=data)
     await find_callback_handler(client, data)(event)
     text, buttons = event.edits[0]
     assert text == texts.LIBRARY_CATEGORY_NOT_FOUND
-    assert b"broca:lib:home" in all_data(buttons)
+    assert b"broca:lib:home:0" in all_data(buttons)
 
 
 # --- pagination --------------------------------------------------------------
@@ -179,19 +179,19 @@ async def test_pagination_buttons(wired, repos):
         )
     make_user(repos, 42, student=False)
 
-    data0 = f"broca:lib:cat:{category.id}:0".encode()
+    data0 = f"broca:lib:cat:{category.id}:0:0".encode()
     event0 = FakeCallbackEvent(sender_id=42, data=data0)
     await find_callback_handler(client, data0)(event0)
     _t, buttons0 = event0.edits[0]
-    assert f"broca:lib:cat:{category.id}:1".encode() in all_data(buttons0)  # next
-    assert f"broca:lib:cat:{category.id}:-1".encode() not in all_data(buttons0)
+    assert f"broca:lib:cat:{category.id}:1:0".encode() in all_data(buttons0)  # next
+    assert f"broca:lib:cat:{category.id}:-1:0".encode() not in all_data(buttons0)
 
-    data1 = f"broca:lib:cat:{category.id}:1".encode()
+    data1 = f"broca:lib:cat:{category.id}:1:0".encode()
     event1 = FakeCallbackEvent(sender_id=42, data=data1)
     await find_callback_handler(client, data1)(event1)
     _t, buttons1 = event1.edits[0]
-    assert f"broca:lib:cat:{category.id}:0".encode() in all_data(buttons1)  # prev
-    assert f"broca:lib:cat:{category.id}:2".encode() in all_data(buttons1)  # next
+    assert f"broca:lib:cat:{category.id}:0:0".encode() in all_data(buttons1)  # prev
+    assert f"broca:lib:cat:{category.id}:2:0".encode() in all_data(buttons1)  # next
 
 
 # --- document delivery -------------------------------------------------------

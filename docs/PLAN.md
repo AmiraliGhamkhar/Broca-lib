@@ -154,10 +154,12 @@ only; `services/storage.py` (`DocumentStorage`) safely resolves stored files;
   `parent_id IS NULL`, children via `parent_id`). No semester/subject/course names
   are hard-coded. Subtree document counts are computed per category from the
   access-filtered document set.
-- **Navigation**: کتابخانه → دسته‌بندی → … → فایل‌های موجود → انتخاب فایل → دریافت
-  فایل. Back (to parent), home, and pagination (`DOCUMENTS_PER_PAGE = 5`). Callback
-  data is compact: `broca:lib:home`, `broca:lib:cat:<id>:<page>`,
-  `broca:lib:doc:<id>` — no paths or storage identifiers.
+- **Navigation**: کتابخانه → دسته‌بندی → ترم → درس → جزوات → انتخاب فایل → ارسال
+  فایل. Back (to parent), home, and independent pagination for subcategories
+  (`CATEGORIES_PER_PAGE = 6`) and documents (`DOCUMENTS_PER_PAGE = 5`). Callback
+  data is compact: `broca:lib:home[:<cat_page>]`,
+  `broca:lib:cat:<id>:<doc_page>:<cat_page>`, `broca:lib:doc:<id>` — no paths,
+  titles or storage identifiers, so nothing sensitive can be read off a button.
 - **Access filtering**: listings use `Documents.list_accessible(is_isfahan_student)`
   so restricted (`isfahan_students`) and inactive documents never appear for
   users without access; counts use the same filtered set.
@@ -282,7 +284,40 @@ Everything runs inside Telegram; there is no web dashboard. Operator manual:
   `last_seen_at` during library navigation but only when the stored value is
   older than 30 minutes, so "active today" is truthful without a write per press.
 
-## 10. Delivered project structure (Phases 1–7)
+## 9d. Integrated user experience (Phase 8 — delivered)
+
+- **One flow.** `handlers/start.py` → `services/onboarding.py` decides one of
+  BANNED / JOIN_CHANNEL / MEMBERSHIP_UNVERIFIABLE / ASK_STUDENT_STATUS / READY;
+  `handlers/library.py` renders whatever `services/library.py` allows. No handler
+  makes an access decision, and no service formats text.
+- **Delivery is re-validated at send time** (`LibraryService.request_document`),
+  in this order: onboarding gate (ban, live membership, student status) →
+  document exists and is active → `CategoriesRepository.is_visible` (a recursive
+  CTE proving the category *and every ancestor* is active) → access level. A
+  forged `broca:lib:doc:<id>`, a withdrawn file, a hidden branch, a revoked
+  student status, a lost membership and a fresh ban all fail here even though
+  the keyboard was rendered before any of it changed.
+- **Anti-replay** (`LibraryService.begin_delivery`): a press claims a
+  `(user, document)` slot for `DELIVERY_COOLDOWN_SECONDS`; repeats are refused
+  with a Persian alert and never reach `record_download`, so download counters
+  cannot be farmed. A send failure calls `release_delivery` so a real retry
+  works immediately.
+- **Navigation contract** (`keyboards/library.py`): nested screens carry
+  «🔙 بازگشت» (to parent) and «🏠 خانه» (to root); the home screen carries
+  neither. Subcategories and documents paginate independently
+  (`broca:lib:cat:<id>:<doc_page>:<cat_page>`).
+- **One button vocabulary.** Duplicate label constants were merged
+  (`ADMIN_CANCEL_BUTTON`, `ACTIVATE_BUTTON`, `DEACTIVATE_BUTTON`,
+  `CHECK_ACCESS_BUTTON`), and two tests pin the rules: no two button constants
+  may share a label, and prose that says «دکمهٔ «…»» must quote a real label.
+- **No duplicate menus.** The admin panel is single-level; `/membership` was
+  removed in favour of the contextual «✅ بررسی دسترسی» button; `/help` is a
+  short pointer that carries the same next step instead of listing a menu.
+- **Persistent entry point.** `/start` attaches a reply keyboard with
+  «📚 ورود به کتابخانه», matched by an exact-text pattern handler so it can
+  never compete with the admin panel's catch-all message router.
+
+## 10. Delivered project structure (Phases 1–8)
 
 ```
 broca_bot/
@@ -303,7 +338,7 @@ broca_bot/
 │   └── __init__.py          # Repositories container / factory
 ├── keyboards/{user,library,admin}.py
 └── utils/{env_file,paths,single_instance,timestamps}.py
-tests/                       # 436 tests, no network
+tests/                       # 473 tests, no network
 docs/ADMIN.md                # operator manual for the Telegram admin panel
 requirements.txt / requirements-dev.txt / pyproject.toml
 .env.example / .gitignore / Procfile / README.md / docs/PLAN.md
@@ -324,7 +359,8 @@ requirements.txt / requirements-dev.txt / pyproject.toml
 | **5** | Admin document upload & file management | ✅ done |
 | **6** | Telegram admin panel: categories, documents, users, stats, audit | ✅ done |
 | **7** | User moderation (search, profiles, ban/unban) + SQL statistics, activity feed, pagination | ✅ done |
-| **8** | Deployment hardening: systemd/restart fallback, backups, final audit | planned |
+| **8** | Integrated UX: one Persian flow, navigation rules, delivery re-validation, anti-replay | ✅ done |
+| **9** | Deployment hardening: systemd/restart fallback, backups, final audit | planned |
 
 Out of scope unless requested: payments, real identity verification, non-SQLite
 stores, web UI, languages beyond Persian.

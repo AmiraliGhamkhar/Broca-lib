@@ -211,7 +211,7 @@ def register(presenter: AdminPresenter) -> None:
             kbd.category_confirm_keyboard(
                 f"broca:adm:catoffok:{category_id_int}",
                 f"broca:adm:cat:{category_id_int}",
-                texts.CATEGORY_DEACTIVATE_BUTTON,
+                texts.DEACTIVATE_BUTTON,
             ),
         )
 

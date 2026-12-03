@@ -13,6 +13,7 @@ from telethon import TelegramClient, events
 from broca_bot import texts
 from broca_bot.config import Settings
 from broca_bot.handlers.admin_core import AdminPresenter, AdminServices, render
+from broca_bot.handlers.rendering import send_text
 from broca_bot.keyboards import admin as kbd
 
 
@@ -36,7 +37,7 @@ def register(client: TelegramClient, settings: Settings, services: AdminServices
 def _register_navigation(presenter: AdminPresenter) -> None:
     async def on_admin(event: events.NewMessage.Event):
         if not presenter.settings.is_admin(event.sender_id):
-            await event.reply(texts.ADMIN_ONLY)
+            await send_text(event, texts.ADMIN_ONLY)
             return
         await _cancel_everything(presenter, event.sender_id)
         screen = presenter.panel_screen()
@@ -59,10 +60,6 @@ def _register_navigation(presenter: AdminPresenter) -> None:
         presenter.prompts.clear(event.sender_id)
         return render(texts.USER_MENU, kbd.users_menu_keyboard())
 
-    async def on_content(event, *_args):
-        presenter.prompts.clear(event.sender_id)
-        return render(texts.CONTENT_MENU, kbd.content_menu_keyboard())
-
     async def on_exit(event, *_args):
         presenter.prompts.clear(event.sender_id)
         return render(texts.ADMIN_EXIT, kbd.back_to_panel_keyboard())
@@ -70,16 +67,17 @@ def _register_navigation(presenter: AdminPresenter) -> None:
     async def on_cancel(event: events.NewMessage.Event) -> None:
         """Escape hatch for a stuck prompt (also available as buttons)."""
         if not presenter.settings.is_admin(event.sender_id):
-            await event.reply(texts.ADMIN_ONLY)
+            await send_text(event, texts.ADMIN_ONLY)
             return
         await _cancel_everything(presenter, event.sender_id)
-        await event.reply(texts.ADMIN_PROMPT_ABORTED, buttons=kbd.back_to_panel_keyboard())
+        await send_text(
+            event, texts.ADMIN_PROMPT_ABORTED, buttons=kbd.back_to_panel_keyboard()
+        )
 
     presenter.add("panel", "", on_panel)
     presenter.add("categories", "", on_categories)
     presenter.add("documents", "", on_documents)
     presenter.add("users", "", on_users)
-    presenter.add("content", "", on_content)
     presenter.add("exit", "", on_exit)
 
     client = presenter.client

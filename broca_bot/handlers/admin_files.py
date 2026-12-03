@@ -250,7 +250,7 @@ def register(presenter: AdminPresenter) -> None:
         await upload.cancel(event.sender_id)
         service.cancel_edit(event.sender_id)
         presenter.prompts.clear(event.sender_id)
-        return render(texts.ADMIN_FILES_MENU, kbd.documents_menu_keyboard())
+        return render(texts.DOCUMENT_MENU, kbd.documents_menu_keyboard())
 
     # --- upload helper views ------------------------------------------------
 

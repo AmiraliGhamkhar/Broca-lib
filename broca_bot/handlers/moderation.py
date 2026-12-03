@@ -26,10 +26,10 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from telethon import events
-from telethon.errors import RPCError
 
 from broca_bot import texts
 from broca_bot.config import Settings
+from broca_bot.handlers.rendering import answer, send_text
 from broca_bot.services.moderation import BanNotice, ModerationService
 
 logger = logging.getLogger(__name__)
@@ -51,16 +51,8 @@ async def send_ban_notice(event, notice: BanNotice) -> None:
     """Deliver the ban screen on either transport (never raises to the caller)."""
     text = ban_text(notice)
     if isinstance(event, events.CallbackQuery.Event):
-        try:
-            await event.answer(texts.BANNED_ALERT, alert=True)
-        except RPCError:  # pragma: no cover - query too old
-            logger.debug("could not answer banned callback")
-        try:
-            await event.edit(text, buttons=None)
-            return
-        except RPCError:
-            pass  # message not editable; fall through to a plain reply
-    await event.reply(text)
+        await answer(event, texts.BANNED_ALERT, alert=True)
+    await send_text(event, text)
 
 
 def guard(
