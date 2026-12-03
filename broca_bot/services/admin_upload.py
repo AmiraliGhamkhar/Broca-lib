@@ -18,6 +18,7 @@ from pathlib import Path
 from broca_bot.repositories import Repositories
 from broca_bot.repositories.documents import ACCESS_LEVELS, MATERIAL_TYPES
 from broca_bot.repositories.models import Document
+from broca_bot.services.admin_common import AdminService
 from broca_bot.services.category_tree import category_paths
 from broca_bot.services.file_validation import (
     UploadPolicy,
@@ -74,14 +75,28 @@ class CategoryOption:
     label: str  # full path, e.g. "علوم پایه / ترم اول / آناتومی"
 
 
-class AdminUploadService:
+class AdminUploadService(AdminService):
     def __init__(
-        self, repos: Repositories, storage: DocumentStorage, policy: UploadPolicy
+        self,
+        repos: Repositories,
+        storage: DocumentStorage,
+        policy: UploadPolicy,
+        settings=None,
     ) -> None:
-        self._repos = repos
+        super().__init__(repos, settings)  # type: ignore[arg-type]
         self._storage = storage
         self._policy = policy
         self._sessions: dict[int, UploadSession] = {}
+
+    def bind_settings(self, settings) -> AdminUploadService:
+        """Attach validated settings so every step can re-check authorization."""
+        self._settings = settings
+        return self
+
+    def _authorize(self, admin_id: int | None) -> int:
+        if self._settings is None:
+            return int(admin_id or 0)  # standalone (tests): auth happens in handlers
+        return super()._authorize(admin_id)
 
     # --- session lifecycle --------------------------------------------------
 
@@ -93,6 +108,7 @@ class AdminUploadService:
         return validate_metadata(file_name, mime_type, declared_size, self._policy)
 
     async def start(self, admin_id: int) -> UploadSession:
+        self._authorize(admin_id)
         await self.cancel(admin_id)
         session = UploadSession(admin_id=admin_id)
         self._sessions[admin_id] = session
@@ -106,8 +122,10 @@ class AdminUploadService:
     # --- category selection -------------------------------------------------
 
     async def category_options(
-        self, page: int = 0, page_size: int = CATEGORY_PAGE_SIZE
+        self, page: int = 0, page_size: int = CATEGORY_PAGE_SIZE, admin_id: int | None = None
     ) -> tuple[list[CategoryOption], int, int]:
+        if admin_id is not None:
+            self._authorize(admin_id)
         categories = await asyncio.to_thread(self._repos.categories.list_all, active_only=True)
         labels = category_paths(categories)
         options = [CategoryOption(c.id, labels[c.id]) for c in categories]
@@ -117,6 +135,7 @@ class AdminUploadService:
         return options[start : start + page_size], page, total_pages
 
     async def select_category(self, admin_id: int, category_id: int) -> UploadSession:
+        self._authorize(admin_id)
         session = self._require(admin_id, UploadStep.SELECT_CATEGORY)
         category = await asyncio.to_thread(self._repos.categories.get_by_id, category_id)
         if category is None or not category.is_active:
@@ -134,6 +153,7 @@ class AdminUploadService:
         file_name: str | None,
         mime_type: str | None,
     ) -> UploadSession:
+        self._authorize(admin_id)
         session = self._require(admin_id, UploadStep.AWAIT_FILE)
         try:
             meta = await asyncio.to_thread(
@@ -169,6 +189,7 @@ class AdminUploadService:
     # --- metadata steps -----------------------------------------------------
 
     async def set_title(self, admin_id: int, title: str) -> UploadSession:
+        self._authorize(admin_id)
         session = self._require(admin_id, UploadStep.SET_TITLE)
         cleaned = title.strip()
         if not cleaned:
@@ -178,12 +199,14 @@ class AdminUploadService:
         return session
 
     async def set_description(self, admin_id: int, description: str | None) -> UploadSession:
+        self._authorize(admin_id)
         session = self._require(admin_id, UploadStep.SET_DESCRIPTION)
         session.description = description.strip() if description else None
         session.step = UploadStep.SELECT_MATERIAL_TYPE
         return session
 
     async def select_material_type(self, admin_id: int, material_type: str) -> UploadSession:
+        self._authorize(admin_id)
         session = self._require(admin_id, UploadStep.SELECT_MATERIAL_TYPE)
         if material_type not in MATERIAL_TYPES:
             raise UploadError("invalid_material_type")
@@ -192,6 +215,7 @@ class AdminUploadService:
         return session
 
     async def select_access_level(self, admin_id: int, access_level: str) -> UploadSession:
+        self._authorize(admin_id)
         session = self._require(admin_id, UploadStep.SELECT_ACCESS_LEVEL)
         if access_level not in ACCESS_LEVELS:
             raise UploadError("invalid_access_level")
@@ -202,6 +226,7 @@ class AdminUploadService:
     # --- confirmation / persistence ----------------------------------------
 
     async def confirm(self, admin_id: int) -> Document:
+        self._authorize(admin_id)
         session = self._require(admin_id, UploadStep.CONFIRM)
         if not all(
             (
@@ -236,12 +261,8 @@ class AdminUploadService:
             await asyncio.to_thread(self._storage.delete, relative_path)
             self._sessions.pop(admin_id, None)  # avoid a stale, half-committed session
             raise
-        await asyncio.to_thread(
-            self._repos.admin_actions.record,
-            admin_id,
-            "document_upload",
-            target_id=document.id,
-            details=session.title,
+        await self._audit(
+            admin_id, "document_upload", target_id=document.id, details=session.title
         )
         self._sessions.pop(admin_id, None)
         return document

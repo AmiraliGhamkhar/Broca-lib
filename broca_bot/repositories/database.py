@@ -20,7 +20,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from broca_bot.repositories.schema import SCHEMA_SQL, SCHEMA_VERSION
+from broca_bot.repositories.schema import SCHEMA_SQL, SCHEMA_V3_SQL, SCHEMA_VERSION
 
 DEFAULT_BUSY_TIMEOUT_MS = 5000
 
@@ -96,6 +96,9 @@ class Database:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_documents_hash ON documents(content_hash)"
             )
+        if version < 3:
+            # v3: user notes + audit/listing indexes (all idempotent DDL).
+            conn.executescript(SCHEMA_V3_SQL)
 
     def schema_version(self) -> int:
         with self.connection() as conn:

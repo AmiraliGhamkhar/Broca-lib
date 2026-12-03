@@ -2,10 +2,22 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from broca_bot.repositories.database import Database
 from broca_bot.repositories.errors import wrap_db_errors
 from broca_bot.repositories.models import Document, Download
 from broca_bot.utils.timestamps import utc_now_iso
+
+
+@dataclass(frozen=True)
+class DownloadPeriodCounts:
+    """Download totals for rolling windows plus the all-time total."""
+
+    last_day: int
+    last_week: int
+    last_month: int
+    total: int
 
 
 class DownloadsRepository:
@@ -66,6 +78,34 @@ class DownloadsRepository:
                 conn.execute(
                     "SELECT COUNT(*) FROM downloads WHERE user_id = ?", (user_id,)
                 ).fetchone()[0]
+            )
+
+    @wrap_db_errors
+    def period_counts(self) -> DownloadPeriodCounts:
+        """Downloads in the last 24 hours / 7 days / 30 days (UTC).
+
+        Uses SQLite's ``datetime('now')`` against the ISO-8601 timestamps written
+        by :func:`utc_now_iso`; the first 19 characters compare lexicographically.
+        """
+        with self._db.connection() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                  COALESCE(SUM(substr(downloaded_at, 1, 19) >=
+                      strftime('%Y-%m-%dT%H:%M:%S', 'now', '-1 day')), 0)   AS day,
+                  COALESCE(SUM(substr(downloaded_at, 1, 19) >=
+                      strftime('%Y-%m-%dT%H:%M:%S', 'now', '-7 days')), 0)  AS week,
+                  COALESCE(SUM(substr(downloaded_at, 1, 19) >=
+                      strftime('%Y-%m-%dT%H:%M:%S', 'now', '-30 days')), 0) AS month,
+                  COUNT(*) AS total
+                FROM downloads
+                """
+            ).fetchone()
+            return DownloadPeriodCounts(
+                last_day=int(row["day"]),
+                last_week=int(row["week"]),
+                last_month=int(row["month"]),
+                total=int(row["total"]),
             )
 
     @wrap_db_errors

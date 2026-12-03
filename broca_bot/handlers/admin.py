@@ -1,38 +1,96 @@
-"""/admin: admin-only panel and entry point to file management.
+"""/admin: the Telegram admin panel — entry point, main menu, and navigation.
 
-Authorization reads ``ADMIN_IDS`` through ``Settings.is_admin`` — no IDs are
-hard-coded here. Opening the panel resets any in-progress upload/edit session so
-the admin always starts from a clean state.
+Authorization is enforced by :class:`~broca_bot.handlers.admin_core.AdminPresenter`
+for every callback and free-text message, and again by the services before any
+read or mutation. Opening the panel resets unfinished prompts and upload/edit
+sessions so an admin always starts from a clean state.
 """
 
 from __future__ import annotations
 
 from telethon import TelegramClient, events
 
-from broca_bot import __version__, texts
+from broca_bot import texts
 from broca_bot.config import Settings
-from broca_bot.keyboards.admin import admin_panel_keyboard
+from broca_bot.handlers.admin_core import AdminPresenter, AdminServices, render
+from broca_bot.keyboards import admin as kbd
 
 
-def panel_view(settings: Settings) -> tuple[str, list]:
-    text = texts.ADMIN_PANEL.format(
-        version=__version__,
-        channel=settings.channel_username,
-        data_dir=settings.data_dir,
-        timezone=settings.app_timezone.key,
-        admin_count=len(settings.admin_ids),
-    )
-    return text, admin_panel_keyboard()
+async def _cancel_everything(presenter: AdminPresenter, admin_id: int) -> None:
+    presenter.prompts.clear(admin_id)
+    document_service = presenter.services.documents
+    if document_service.get_edit(admin_id) is not None:
+        document_service.cancel_edit(admin_id)
+    upload = presenter.services.upload
+    if upload.get(admin_id) is not None:
+        # Removes the in-progress upload session and its staged file.
+        await upload.cancel(admin_id)
 
 
-def register(client: TelegramClient, settings: Settings, upload_service, document_service) -> None:
-    async def on_admin(event: events.NewMessage.Event) -> None:
-        if not settings.is_admin(event.sender_id):
+def register(client: TelegramClient, settings: Settings, services: AdminServices) -> AdminPresenter:
+    presenter = AdminPresenter(client=client, settings=settings, services=services)
+    _register_navigation(presenter)
+    return presenter
+
+
+def _register_navigation(presenter: AdminPresenter) -> None:
+    async def on_admin(event: events.NewMessage.Event):
+        if not presenter.settings.is_admin(event.sender_id):
             await event.reply(texts.ADMIN_ONLY)
             return
-        await upload_service.cancel(event.sender_id)
-        document_service.cancel_edit(event.sender_id)
-        text, buttons = panel_view(settings)
-        await event.reply(text, buttons=buttons)
+        await _cancel_everything(presenter, event.sender_id)
+        screen = presenter.panel_screen()
+        await presenter.reply(event, screen)
 
-    client.add_event_handler(on_admin, events.NewMessage(pattern=r"^/admin(?:@\w+)?(?:\s|$)"))
+    async def on_panel(event, *_args):
+        presenter.prompts.clear(event.sender_id)
+        screen = presenter.panel_screen()
+        return render(screen.text, screen.buttons)
+
+    async def on_categories(event, *_args):
+        presenter.prompts.clear(event.sender_id)
+        return render(texts.CATEGORY_MENU, kbd.category_menu_keyboard())
+
+    async def on_documents(event, *_args):
+        presenter.prompts.clear(event.sender_id)
+        return render(texts.DOCUMENT_MENU, kbd.documents_menu_keyboard())
+
+    async def on_users(event, *_args):
+        presenter.prompts.clear(event.sender_id)
+        return render(texts.USER_MENU, kbd.users_menu_keyboard())
+
+    async def on_content(event, *_args):
+        presenter.prompts.clear(event.sender_id)
+        return render(texts.CONTENT_MENU, kbd.content_menu_keyboard())
+
+    async def on_exit(event, *_args):
+        presenter.prompts.clear(event.sender_id)
+        return render(texts.ADMIN_EXIT, kbd.back_to_panel_keyboard())
+
+    async def on_cancel(event: events.NewMessage.Event) -> None:
+        """Escape hatch for a stuck prompt (also available as buttons)."""
+        if not presenter.settings.is_admin(event.sender_id):
+            await event.reply(texts.ADMIN_ONLY)
+            return
+        await _cancel_everything(presenter, event.sender_id)
+        await event.reply(texts.ADMIN_PROMPT_ABORTED, buttons=kbd.back_to_panel_keyboard())
+
+    presenter.add("panel", "", on_panel)
+    presenter.add("categories", "", on_categories)
+    presenter.add("documents", "", on_documents)
+    presenter.add("users", "", on_users)
+    presenter.add("content", "", on_content)
+    presenter.add("exit", "", on_exit)
+
+    client = presenter.client
+    client.add_event_handler(
+        on_admin, events.NewMessage(pattern=r"^/admin(?:@\w+)?(?:\s|$)")
+    )
+    client.add_event_handler(
+        on_cancel, events.NewMessage(pattern=r"^/cancel(?:@\w+)?(?:\s|$)")
+    )
+    presenter.register_callbacks()
+    presenter.register_messages()
+
+
+__all__ = ["register"]

@@ -7,6 +7,8 @@ from broca_bot.repositories.errors import wrap_db_errors
 from broca_bot.repositories.models import AdminAction
 from broca_bot.utils.timestamps import utc_now_iso
 
+AUDIT_PAGE_SIZE = 10
+
 
 class AdminActionsRepository:
     def __init__(self, db: Database) -> None:
@@ -55,3 +57,18 @@ class AdminActionsRepository:
                 (admin_telegram_id, limit),
             ).fetchall()
             return [AdminAction.from_row(row) for row in rows]
+
+    @wrap_db_errors
+    def list_page(self, *, limit: int = AUDIT_PAGE_SIZE, offset: int = 0) -> list[AdminAction]:
+        """Newest-first page of the audit log (stable ordering by id)."""
+        with self._db.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM admin_actions ORDER BY id DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+            return [AdminAction.from_row(row) for row in rows]
+
+    @wrap_db_errors
+    def count(self) -> int:
+        with self._db.connection() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM admin_actions").fetchone()[0])

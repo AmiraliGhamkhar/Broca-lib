@@ -3,13 +3,20 @@
 The schema is idempotent (``CREATE ... IF NOT EXISTS``) so initialization works
 on a fresh installation and is safe to re-run. ``SCHEMA_VERSION`` is stored in
 ``PRAGMA user_version`` to support future migrations.
+
+Version history
+---------------
+* **1** — users, categories, documents, downloads, admin_actions, bot_settings.
+* **2** — adds ``documents.content_hash`` (duplicate detection).
+* **3** — adds ``user_notes`` (admin notes about users) and an index on
+  ``admin_actions.action`` (audit filtering).
 """
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
-SCHEMA_SQL = """
+SCHEMA_V2_SQL = """
 CREATE TABLE IF NOT EXISTS users (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     telegram_id         INTEGER NOT NULL UNIQUE,
@@ -96,3 +103,21 @@ CREATE INDEX IF NOT EXISTS idx_downloads_time      ON downloads(downloaded_at);
 CREATE INDEX IF NOT EXISTS idx_admin_actions_admin ON admin_actions(admin_telegram_id);
 CREATE INDEX IF NOT EXISTS idx_admin_actions_time  ON admin_actions(created_at);
 """
+
+# --- v3 additions (Phase 6: admin panel) ------------------------------------
+
+SCHEMA_V3_SQL = """
+-- Free-text notes administrators keep about a user (e.g. support context).
+CREATE TABLE IF NOT EXISTS user_notes (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    note       TEXT NOT NULL,
+    updated_by INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_actions_action ON admin_actions(action);
+CREATE INDEX IF NOT EXISTS idx_documents_category_active
+    ON documents(category_id, is_active);
+"""
+
+SCHEMA_SQL = SCHEMA_V2_SQL + SCHEMA_V3_SQL

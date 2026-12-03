@@ -237,3 +237,29 @@ async def test_description_optional(service, storage, category):
     assert document.description == "توضیح اختیاری"
     document2 = await drive(service, storage, category.id, content=b"%PDF-1.4 other\n", desc=None)
     assert document2.description is None
+
+
+# --- Phase 6: authorization inside the upload workflow ---------------------
+
+
+async def test_bound_service_rejects_non_admin_steps(repos, storage, settings, category):
+    from broca_bot.services.admin_common import AdminAuthorizationError
+
+    service = AdminUploadService(
+        repos, storage, UploadPolicy(max_size_bytes=1024 * 1024)
+    ).bind_settings(settings)
+    with pytest.raises(AdminAuthorizationError):
+        await service.start(999)
+
+    admin = 6094930586
+    await service.start(admin)
+    with pytest.raises(AdminAuthorizationError):
+        await service.select_category(999, category.id)
+    await service.select_category(admin, category.id)
+    await service.attach_file(admin, stage(storage), "a.pdf", "application/pdf")
+    with pytest.raises(AdminAuthorizationError):
+        await service.set_title(999, "x")
+    with pytest.raises(AdminAuthorizationError):
+        await service.category_options(0, admin_id=999)
+    await service.cancel(admin)
+    assert repos.documents.count() == 0

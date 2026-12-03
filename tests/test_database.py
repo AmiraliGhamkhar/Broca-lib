@@ -39,7 +39,7 @@ def test_busy_timeout_set(db):
 
 
 def test_schema_version(db):
-    assert db.schema_version() == 2
+    assert db.schema_version() == 3
 
 
 def test_initialize_is_idempotent_and_preserves_data(tmp_path):
@@ -51,7 +51,7 @@ def test_initialize_is_idempotent_and_preserves_data(tmp_path):
 
     database.initialize()  # re-run must not drop data or raise
     assert repos.users.get_by_telegram_id(111) is not None
-    assert database.schema_version() == 2
+    assert database.schema_version() == 3
 
 
 def test_migration_v1_to_v2_adds_content_hash(tmp_path):
@@ -88,7 +88,7 @@ def test_migration_v1_to_v2_adds_content_hash(tmp_path):
 
     database = Database(path)
     database.initialize()
-    assert database.schema_version() == 2
+    assert database.schema_version() == 3
     repos = create_repositories(database)
     document = repos.documents.get_by_id(1)
     assert document is not None and document.title == "old"
@@ -128,3 +128,60 @@ def test_transaction_rolls_back_on_error(db):
             )
             raise RuntimeError("force rollback")
     assert repos.users.get_by_telegram_id(555) is None
+
+
+def test_migration_v2_to_v3_adds_user_notes_and_indexes(tmp_path):
+    """A v2 database gains user_notes + audit indexes without data loss."""
+    path = tmp_path / "v2.sqlite3"
+    database = Database(path)
+    database.initialize()
+    repos = create_repositories(database)
+    category = repos.categories.create("c")
+    document = repos.documents.create(
+        title="old", file_name="old.pdf", stored_file_path="old.pdf", category_id=category.id
+    )
+    # Simulate a database created before Phase 6.
+    with database.connection() as conn:
+        conn.execute("DROP TABLE user_notes")
+        conn.execute("DROP INDEX idx_admin_actions_action")
+        conn.execute("DROP INDEX idx_documents_category_active")
+        conn.execute("PRAGMA user_version = 2")
+
+    database.initialize()  # re-run migrates forward
+    assert database.schema_version() == 3
+    assert repos.documents.get_by_id(document.id).title == "old"
+    user = repos.users.create(111)
+    repos.users.set_note(user.id, "یادداشت", updated_by=1)
+    assert repos.users.get_note(user.id).note == "یادداشت"
+    with database.connection() as conn:
+        tables = {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        indexes = {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+    assert "user_notes" in tables
+    assert {"idx_admin_actions_action", "idx_documents_category_active"} <= indexes
+
+
+def test_schema_exposes_category_management_aggregates(repos):
+    """Sibling-name checks + document/child counts used by the admin panel."""
+    root = repos.categories.create("علوم پایه")
+    child = repos.categories.create("ترم اول", parent_id=root.id)
+    repos.documents.create(
+        title="a", file_name="a.pdf", stored_file_path="a.pdf", category_id=child.id
+    )
+    inactive = repos.documents.create(
+        title="b", file_name="b.pdf", stored_file_path="b.pdf", category_id=child.id
+    )
+    repos.documents.set_active(inactive.id, False)
+
+    assert repos.categories.nickname_exists("علوم پایه", None) is True
+    assert repos.categories.nickname_exists("علوم  پایه", None) is False
+    assert repos.categories.nickname_exists("علوم پایه", None, exclude_id=root.id) is False
+    assert repos.categories.document_counts(child.id) == (2, 1)
+    assert repos.categories.subtree_document_counts(root.id) == (2, 1)
+    assert repos.categories.children_count(root.id) == 1
+    summary = repos.categories.summary(root.id)
+    assert summary.doc_total == 0 and summary.children_total == 1
+    assert repos.categories.summary(999999) is None

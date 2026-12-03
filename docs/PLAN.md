@@ -1,9 +1,10 @@
 # Broca Library — Technical Implementation Plan
 
-Phased delivery. **Phases 0–5 are complete** (plan; foundation + bot skeleton;
+Phased delivery. **Phases 0–6 are complete** (plan; foundation + bot skeleton;
 SQLite data layer; user onboarding + membership + student status; library
-browsing & document delivery; admin document upload & file management). Each
-phase is implemented, tested, and reported independently.
+browsing & document delivery; admin document upload & file management; the
+complete Telegram admin panel). Each phase is implemented, tested, and reported
+independently.
 
 > **Revision after Phase 1:** per the Phase 1 request, the package is named
 > `broca_bot`, environment variables use the exact names specified
@@ -99,12 +100,13 @@ $BROCA_DATA_DIR/                  # default ~/broca-data; production: /var/lib/b
 - Document files (later phases) get generated safe names; original filename is
   metadata; no user input reaches a path, so traversal is impossible.
 
-## 6. Database schema (Phases 2 & 5 — delivered)
+## 6. Database schema (Phases 2, 5 & 6 — delivered)
 
 Implemented in `broca_bot/repositories/` (stdlib `sqlite3`, no ORM). Idempotent
-DDL in `schema.py`, versioned with `PRAGMA user_version` (currently **2**); foreign
+DDL in `schema.py`, versioned with `PRAGMA user_version` (currently **3**); foreign
 keys ON, WAL journal, `busy_timeout`; all SQL parameterized. Additive migrations
-run in `Database.initialize` (v2 adds `documents.content_hash`). Six tables:
+run in `Database.initialize` (v2 adds `documents.content_hash`; v3 adds
+`user_notes` and audit/listing indexes). Seven tables:
 
 - `users` — `telegram_id` unique; self-declared `is_isfahan_student`
   (NULL = unknown / 1 = student / 0 = other); ban fields; timestamps.
@@ -114,8 +116,10 @@ run in `Database.initialize` (v2 adds `documents.content_hash`). Six tables:
   `content_hash` (SHA-256, duplicate detection), `download_count`, soft-delete
   `is_active`.
 - `downloads` — append-only log; counter bumped atomically with each insert.
-- `admin_actions` — append-only audit log.
+- `admin_actions` — append-only audit log (Phase 6 renders it; action names are
+  stable).
 - `bot_settings` — key/value store.
+- `user_notes` (v3) — one free-text administrator note per user.
 
 Concurrency: a fresh connection per operation (never shared across handlers or
 threads), `BEGIN IMMEDIATE` for serialized writes, WAL for concurrent readers.
@@ -199,16 +203,57 @@ and safe deletion; `handlers/admin_files.py` is the thin callback/message router
   in-place migration in `Database.initialize` (legacy v1 databases are upgraded
   automatically; existing rows are preserved).
 
-## 10. Delivered project structure (Phases 1–5)
+## 9b. Telegram admin panel (Phase 6 — delivered)
+
+Everything runs inside Telegram; there is no web dashboard. Operator manual:
+**`docs/ADMIN.md`**.
+
+- **Authorization.** `handlers/admin_core.py::AdminPresenter` checks
+  `Settings.is_admin` on *every* `broca:adm:*` callback and every admin message
+  before dispatch, and each service calls `require_admin` again before any read
+  or write (`services/admin_common.py`). Hidden buttons are never the boundary:
+  non-admin callbacks get an alert and mutate nothing; non-admin messages are
+  ignored. Route arguments are typed (`ints=(...)`) so a forged
+  `broca:adm:cat:abc` never reaches a handler.
+- **Maintainable state.** One `PromptManager` holds every multi-step free-text
+  prompt per admin (tagged by kind, 30-minute TTL, cleared by navigation and by
+  opening the panel), and one declarative `AdminRouter` maps
+  `action → handler` with literal/placeholder segments — so no module duplicates
+  dispatch or state logic. Destructive actions always pass through a
+  confirmation screen.
+- **Categories** (`services/admin_categories.py`): browse as an indented tree,
+  create roots or nested nodes, rename, describe, reorder, move (repository
+  rejects self-parents/cycles; the picker hides the moving subtree), deactivate
+  (confirmed; documents preserved), and hard-delete only empty subtrees —
+  categories containing documents (active **or** inactive) or children are
+  refused, including via forged confirmations.
+- **Documents** (`services/admin_documents.py`): filterable browser
+  (all/active/inactive/missing-file), title & description search, restore queue,
+  metadata edits (title, description, category, material type, access), soft
+  deactivate/restore, and permanent delete behind explicit confirmation.
+- **Users** (`services/admin_users.py`): search by Telegram ID or username,
+  profile (student status, registration, last activity, ban), manual
+  self-declared-status override, ban/unban (optional reason, confirmed), and one
+  free-text admin note per user (`user_notes`).
+- **Statistics** (`services/admin_stats.py`) and **audit** (`services/admin_audit.py`):
+  aggregates derived from the same rows the library serves, and a paginated
+  Persian rendering of `admin_actions`.
+- **Safe rendering.** All admin-entered text echoed into messages is HTML-escaped
+  (`texts._plain_text`) before Telethon's `parse_mode="html"` sees it, verified
+  against Telethon's real parser in tests.
+
+## 10. Delivered project structure (Phases 1–6)
 
 ```
 broca_bot/
 ├── __init__.py / __main__.py / main.py
 ├── config.py / logging_config.py / texts.py
 ├── core/telegram_client.py
-├── handlers/{start,onboarding,membership,library,admin,admin_files}.py
+├── handlers/{start,onboarding,membership,library}.py
+├── handlers/{admin,admin_core,admin_categories,admin_files,admin_users,admin_stats}.py
 ├── services/{membership,onboarding,library,storage}.py
-├── services/{file_validation,admin_upload,admin_documents,category_tree}.py
+├── services/{file_validation,admin_upload,category_tree}.py
+├── services/{admin_common,admin_categories,admin_documents,admin_users,admin_stats,admin_audit}.py
 ├── repositories/
 │   ├── database.py / schema.py / models.py / errors.py
 │   ├── users.py / categories.py / documents.py
@@ -216,7 +261,8 @@ broca_bot/
 │   └── __init__.py          # Repositories container / factory
 ├── keyboards/{user,library,admin}.py
 └── utils/{env_file,paths,single_instance,timestamps}.py
-tests/                       # 290 tests, no network
+tests/                       # 376 tests, no network
+docs/ADMIN.md                # operator manual for the Telegram admin panel
 requirements.txt / requirements-dev.txt / pyproject.toml
 .env.example / .gitignore / Procfile / README.md / docs/PLAN.md
 ```
@@ -234,8 +280,8 @@ requirements.txt / requirements-dev.txt / pyproject.toml
 | **3** | Membership gating + student self-declaration + access policy | ✅ done |
 | **4** | Library browsing & document delivery + download stats | ✅ done |
 | **5** | Admin document upload & file management | ✅ done |
-| **5+** | Admin category management, user administration, statistics | next |
-| **6** | Deployment hardening: systemd/restart fallback, backups, final audit | planned |
+| **6** | Telegram admin panel: categories, documents, users, stats, audit | ✅ done |
+| **7** | Deployment hardening: systemd/restart fallback, backups, final audit | planned |
 
 Out of scope unless requested: payments, real identity verification, non-SQLite
 stores, web UI, languages beyond Persian.
