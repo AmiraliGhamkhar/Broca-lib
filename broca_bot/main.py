@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import logging
 import signal
+import sqlite3
 import sys
 
 from broca_bot import __version__
@@ -13,6 +14,7 @@ from broca_bot.config import ConfigError, Settings, load_settings
 from broca_bot.core.telegram_client import StartupError, build_client, start_bot
 from broca_bot.handlers import register_handlers
 from broca_bot.logging_config import setup_logging
+from broca_bot.repositories.database import Database
 from broca_bot.utils.paths import ensure_data_dirs
 from broca_bot.utils.single_instance import AlreadyRunningError, SingleInstanceLock
 
@@ -111,9 +113,24 @@ def main(argv: list[str] | None = None) -> int:
         },
     )
 
+    try:
+        database = Database(settings.database_path)
+        database.initialize()
+    except (OSError, sqlite3.Error) as exc:
+        logger.error("database initialization failed: %s", exc)
+        return 2
+    logger.info(
+        "database ready",
+        extra={
+            "database": str(settings.database_path),
+            "schema_version": database.schema_version(),
+        },
+    )
+
     if args.check:
         print("Configuration OK")
         print(f"  data directory : {settings.data_dir}")
+        print(f"  database       : {settings.database_path}")
         print(f"  session file   : {settings.session_path}")
         print(f"  channel        : {settings.channel_url}")
         print(f"  timezone       : {settings.app_timezone.key}")

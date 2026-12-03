@@ -1,100 +1,88 @@
 # Broca Library — کتابخانه بروکا
 
 A Persian-language Telegram educational library bot, primarily for students of
-Isfahan University of Medical Sciences. Built with **Telethon** and (from Phase 2)
-**SQLite** via the standard-library `sqlite3` module, designed for a persistent
+Isfahan University of Medical Sciences. Built with **Telethon** and **SQLite**
+via the standard-library `sqlite3` module (no ORM), designed for a persistent
 Linux sandbox with a single runtime dependency.
 
 - Required channel: [@BrocaMed](https://t.me/BrocaMed)
 - Student status is **self-declared**, never official identity verification.
 - Implementation plan & roadmap: [docs/PLAN.md](docs/PLAN.md)
 
-**Status: Phase 1 complete** — project foundation and a working Telethon bot
-skeleton. The database layer arrives in Phase 2; full user/admin workflows come
-in later phases.
+**Status: Phase 2 complete** — foundation, working Telethon bot skeleton, and a
+complete SQLite data layer. Membership gating, library delivery, and full admin
+workflows arrive in later phases.
 
-## What works in Phase 1
+## What works
 
+**Phase 1 — foundation & bot skeleton**
 - Environment-driven configuration with validation and clear startup errors.
 - Telethon bot client with a persistent session stored outside the repository.
-- Clean startup, `SIGINT`/`SIGTERM` handling, and graceful shutdown.
-- Cross-process single-instance lock (no two bots share one session).
-- Structured JSON logging (stdout + rotating file) with `Asia/Tehran` timestamps.
+- Clean startup, `SIGINT`/`SIGTERM` handling, graceful shutdown.
+- Cross-process single-instance lock; structured JSON logging (`Asia/Tehran`).
 - Minimal handlers: `/start`, `/help`, `/membership`, `/library`, `/admin`.
 - `--check` mode to validate configuration without connecting to Telegram.
 
-Not implemented yet (later phases): database, membership gating, student
-self-declaration, library browsing/delivery, and full admin tools.
+**Phase 2 — SQLite data layer**
+- Automatic schema initialization on a fresh install (no manual SQL).
+- Six tables: `users`, `categories`, `documents`, `downloads`, `admin_actions`,
+  `bot_settings`, with foreign keys, CHECK constraints, and indexes.
+- Focused repositories (no ORM) returning frozen dataclasses.
+- WAL mode, `foreign_keys`, and `busy_timeout`; connection-per-transaction with
+  serialized writes (`BEGIN IMMEDIATE`) — safe for concurrent async handlers.
+- Hierarchical categories, access-level filtering, and atomic download tracking.
+
+Not implemented yet: membership gating, student self-declaration flow, library
+browsing/delivery, and full admin tools.
 
 ## Project structure
 
 ```
 Broca-lib/
 ├── broca_bot/
-│   ├── __init__.py            # package version
-│   ├── __main__.py            # python -m broca_bot
-│   ├── main.py                # entrypoint: startup, signals, graceful shutdown
-│   ├── config.py              # env-driven Settings + validation
-│   ├── logging_config.py      # JSON logging with rotation
-│   ├── texts.py               # centralized Persian strings
-│   ├── core/
-│   │   └── telegram_client.py # Telethon client factory + bot startup
-│   ├── handlers/
-│   │   ├── start.py           # /start, /help
-│   │   ├── membership.py      # /membership + callback (diagnostic)
-│   │   ├── library.py         # /library placeholder
-│   │   └── admin.py           # /admin status panel (admin-only)
-│   ├── services/
-│   │   └── membership.py      # channel membership check (testable)
-│   ├── repositories/          # SQLite repositories (Phase 2)
-│   ├── keyboards/
-│   │   └── user.py            # inline keyboard builders
-│   └── utils/
-│       ├── env_file.py        # stdlib .env loader
-│       ├── paths.py           # persistent data-dir layout
-│       └── single_instance.py # flock-based single-instance guard
-├── tests/                     # pytest suite (no network)
-├── docs/PLAN.md               # implementation plan & roadmap
-├── requirements.txt           # runtime dependency: Telethon
-├── requirements-dev.txt       # pytest, pytest-asyncio, ruff
-├── pyproject.toml             # packaging + tool config
-├── .env.example               # documented environment variables
-├── .gitignore
-└── Procfile                   # worker: python -m broca_bot
+│   ├── __init__.py  __main__.py  main.py
+│   ├── config.py  logging_config.py  texts.py
+│   ├── core/telegram_client.py
+│   ├── handlers/{start,membership,library,admin}.py
+│   ├── services/membership.py
+│   ├── repositories/
+│   │   ├── database.py         # engine: connections, WAL, transactions, init
+│   │   ├── schema.py           # idempotent DDL + schema version
+│   │   ├── models.py           # frozen row dataclasses
+│   │   ├── errors.py           # domain exceptions + error translation
+│   │   ├── users.py  categories.py  documents.py
+│   │   ├── downloads.py  admin_actions.py  bot_settings.py
+│   │   └── __init__.py         # Repositories container / factory
+│   ├── keyboards/user.py
+│   └── utils/{env_file,paths,single_instance,timestamps}.py
+├── tests/                      # 121 tests, no network
+├── docs/PLAN.md
+├── requirements.txt  requirements-dev.txt  pyproject.toml
+├── .env.example  .gitignore  Procfile
 ```
 
-> **Note on `data/` and `documents/`:** the reference layout lists these at the
-> repo root, but the project's fixed rules require persistent data to live
-> **outside the Git checkout**. They are therefore created under
-> `BROCA_DATA_DIR` at runtime (see below), not committed to the repository.
+> Persistent data (`database/`, `documents/`, etc.) lives **outside** the Git
+> checkout under `BROCA_DATA_DIR`, per the project's fixed rules.
 
 ## Requirements
 
 - Python **3.11+**
 - A Telegram **bot token** from [@BotFather](https://t.me/BotFather)
 - **API_ID / API_HASH** from [my.telegram.org](https://my.telegram.org)
-- The bot added to **@BrocaMed as an administrator** (required for the
-  membership check to work)
+- The bot added to **@BrocaMed as an administrator** (for membership checks)
 
 ## Installation
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt          # runtime only
-# for development / tests:
-pip install -r requirements-dev.txt
-# optional: install the package + `broca-bot` console script
-pip install -e .
+pip install -r requirements.txt          # runtime only (Telethon)
+pip install -r requirements-dev.txt      # tests + lint (optional)
+pip install -e .                         # optional: `broca-bot` console script
+cp .env.example .env                     # then fill in credentials
 ```
 
 ## Configuration
-
-Copy the example file and fill in your credentials:
-
-```bash
-cp .env.example .env
-```
 
 Real environment variables always take precedence over `.env` values. Never
 commit a real `.env` file.
@@ -110,58 +98,62 @@ commit a real `.env` file.
 | `APP_TIMEZONE` | no | `Asia/Tehran` | IANA timezone for log timestamps |
 | `LOG_LEVEL` | no | `INFO` | DEBUG / INFO / WARNING / ERROR / CRITICAL |
 
+For production, set `BROCA_DATA_DIR=/var/lib/broca` (the recommended location).
+
 ## Running
 
-Validate configuration and prepare the data directories without connecting:
-
 ```bash
-python -m broca_bot --check
+python -m broca_bot --check   # validate config + initialize DB, no Telegram connection
+python -m broca_bot           # start the bot
+broca-bot                     # same, if installed with `pip install -e .`
 ```
 
-Start the bot:
+On startup the database schema is created automatically if missing. Stop with
+`Ctrl-C` or `SIGTERM` for a clean shutdown (exit `0`). A `Procfile`
+(`worker: python -m broca_bot`) is included for process managers.
 
-```bash
-python -m broca_bot
-# or, if installed with `pip install -e .`:
-broca-bot
-```
+## Database layer
 
-Stop with `Ctrl-C` (`SIGINT`) or `SIGTERM`; the bot disconnects cleanly and exits
-with code `0`. A `Procfile` (`worker: python -m broca_bot`) is included for
-process managers that use it. Full deployment hardening (systemd / restart
-fallback) is delivered in a later phase.
-
-### Startup & shutdown behavior
-
-- Missing/invalid configuration is reported as one aggregated, human-readable
-  error and the process exits with code `2`.
-- Authentication/connection failures are logged with actionable guidance and
-  exit with code `1` (so a supervisor can restart).
-- A `flock`-based lock prevents a second bot process from sharing the same data
-  directory / Telegram session.
-- Telethon auto-reconnect is enabled; if the connection is lost permanently the
-  process exits so a supervisor can restart it.
+- **Engine** (`repositories/database.py`): a fresh connection per operation — no
+  connection is shared across handlers/threads. WAL for concurrent readers,
+  `BEGIN IMMEDIATE` + `busy_timeout` for serialized writes, `foreign_keys` on
+  every connection. Repositories are synchronous; async callers run them via
+  `asyncio.to_thread` so the event loop is never blocked.
+- **Repositories**: `Users`, `Categories`, `Documents`, `Downloads`,
+  `AdminActions`, `BotSettings`. All SQL is parameterized; business rules live
+  here, not in Telegram handlers.
+- **Access levels**: `public` (everyone) and `isfahan_students` (self-declared
+  students). `Documents.list_accessible(...)` enforces the filter.
+- **Material types**: `lecture_notes`, `book`, `summary`, `review`, `other`.
+- **Download tracking**: `Downloads.record_download(...)` inserts a log row and
+  increments the document counter in a single atomic transaction.
 
 ## Persistent data layout
 
-All state lives under `BROCA_DATA_DIR` (default `~/broca-data`), **outside** the
-Git checkout. Startup refuses a data directory inside the repository.
+All state lives under `BROCA_DATA_DIR`, **outside** the Git checkout. Startup
+refuses a data directory inside the repository.
 
 ```
-$BROCA_DATA_DIR/
-├── sessions/broca.session   # Telethon session (persists login across restarts)
-├── documents/               # uploaded educational files (later phases)
-├── logs/broca.log           # rotating JSON logs
-├── bot.lock                 # single-instance lock
-└── broca.db                 # SQLite database (Phase 2)
+$BROCA_DATA_DIR/              # recommended production root: /var/lib/broca
+├── database/broca.sqlite3    # SQLite (WAL) + -wal / -shm sidecars
+├── documents/                # uploaded educational files
+├── temporary/                # scratch space for uploads
+├── sessions/broca.session    # Telethon session (persists login)
+├── backups/                  # database backups
+├── logs/broca.log            # rotating JSON logs
+└── bot.lock                  # single-instance lock
 ```
 
 ## Testing & linting
 
 ```bash
-python -m pytest -q          # 65 tests, no network required
+python -m pytest -q           # 121 tests, no network required
 ruff check broca_bot tests
 ```
+
+Database tests cover initialization, user creation, duplicate Telegram IDs,
+category hierarchy (incl. cycle prevention), document insertion, access-level
+filtering, download tracking, and concurrent writes from threads and asyncio.
 
 ## Roadmap
 
@@ -169,8 +161,8 @@ ruff check broca_bot tests
 |---|---|---|
 | 0 | Inspection & plan | ✅ done |
 | 1 | Foundation + working bot skeleton | ✅ done |
-| 2 | SQLite database layer & repositories | next |
-| 3 | Membership gating + student self-declaration + access policy | planned |
+| 2 | SQLite database layer & repositories | ✅ done |
+| 3 | Membership gating + student self-declaration + access policy | next |
 | 4 | Library browsing & document delivery + download stats | planned |
 | 5 | Admin tools (documents, categories, users, statistics) | planned |
 | 6 | Deployment hardening & backups | planned |

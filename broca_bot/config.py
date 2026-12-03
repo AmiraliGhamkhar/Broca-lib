@@ -72,6 +72,22 @@ class Settings:
         return self.data_dir / "logs"
 
     @property
+    def database_dir(self) -> Path:
+        return self.data_dir / "database"
+
+    @property
+    def database_path(self) -> Path:
+        return self.database_dir / "broca.sqlite3"
+
+    @property
+    def temporary_dir(self) -> Path:
+        return self.data_dir / "temporary"
+
+    @property
+    def backups_dir(self) -> Path:
+        return self.data_dir / "backups"
+
+    @property
     def lock_path(self) -> Path:
         return self.data_dir / "bot.lock"
 

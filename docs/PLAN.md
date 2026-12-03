@@ -1,7 +1,8 @@
 # Broca Library — Technical Implementation Plan
 
-Phased delivery. **Phase 0 (plan) and Phase 1 (foundation + working bot skeleton)
-are complete.** Each phase is implemented, tested, and reported independently.
+Phased delivery. **Phase 0 (plan), Phase 1 (foundation + working bot skeleton),
+and Phase 2 (SQLite data layer) are complete.** Each phase is implemented,
+tested, and reported independently.
 
 > **Revision after Phase 1:** per the Phase 1 request, the package is named
 > `broca_bot`, environment variables use the exact names specified
@@ -82,10 +83,12 @@ Delivered decisions (SOLID applied pragmatically):
 ## 5. Persistent data layout (outside the Git checkout)
 
 ```
-$BROCA_DATA_DIR/                  # default ~/broca-data
-├── broca.db                      # SQLite (Phase 2)
-├── sessions/broca.session        # Telethon session (persists login)
+$BROCA_DATA_DIR/                  # default ~/broca-data; production: /var/lib/broca
+├── database/broca.sqlite3        # SQLite (WAL) + -wal / -shm sidecars
 ├── documents/                    # uploaded files; DB stores relative paths
+├── temporary/                    # scratch space for uploads
+├── sessions/broca.session        # Telethon session (persists login)
+├── backups/                      # database backups
 ├── logs/broca.log                # rotating JSON logs
 └── bot.lock                      # single-instance flock
 ```
@@ -95,12 +98,25 @@ $BROCA_DATA_DIR/                  # default ~/broca-data
 - Document files (later phases) get generated safe names; original filename is
   metadata; no user input reaches a path, so traversal is impossible.
 
-## 6. Database schema (Phase 2)
+## 6. Database schema (Phase 2 — delivered)
 
-`schema.sql` versioned with `PRAGMA user_version`; foreign keys ON, WAL journal;
-all SQL parameterized. Tables: `users` (self-declared `student_status`),
-`categories` (adjacency list), `documents` (`access_level` public/restricted,
-soft-delete, relative `file_path`), `downloads` (append-only stats log).
+Implemented in `broca_bot/repositories/` (stdlib `sqlite3`, no ORM). Idempotent
+DDL in `schema.py`, versioned with `PRAGMA user_version`; foreign keys ON, WAL
+journal, `busy_timeout`; all SQL parameterized. Six tables:
+
+- `users` — `telegram_id` unique; self-declared `is_isfahan_student`
+  (NULL = unknown / 1 = student / 0 = other); ban fields; timestamps.
+- `categories` — adjacency list via `parent_id`; cycle/self-parent guards.
+- `documents` — `material_type` (lecture_notes/book/summary/review/other),
+  `access_level` (public/isfahan_students), relative `stored_file_path`,
+  `download_count`, soft-delete `is_active`.
+- `downloads` — append-only log; counter bumped atomically with each insert.
+- `admin_actions` — append-only audit log.
+- `bot_settings` — key/value store.
+
+Concurrency: a fresh connection per operation (never shared across handlers or
+threads), `BEGIN IMMEDIATE` for serialized writes, WAL for concurrent readers.
+Repositories are synchronous; async callers use `asyncio.to_thread`.
 
 ## 7. Access policy (Phase 3) — single source of truth
 
@@ -109,7 +125,7 @@ status unknown → student (full library) / other (public only). Membership
 results cached briefly; access re-checked at document send time; wording always
 "self-declared", never "verified".
 
-## 8. Delivered project structure (Phase 1)
+## 8. Delivered project structure (Phases 1–2)
 
 ```
 broca_bot/
@@ -118,10 +134,14 @@ broca_bot/
 ├── core/telegram_client.py
 ├── handlers/{start,membership,library,admin}.py
 ├── services/membership.py
-├── repositories/            # empty until Phase 2
+├── repositories/
+│   ├── database.py / schema.py / models.py / errors.py
+│   ├── users.py / categories.py / documents.py
+│   ├── downloads.py / admin_actions.py / bot_settings.py
+│   └── __init__.py          # Repositories container / factory
 ├── keyboards/user.py
-└── utils/{env_file,paths,single_instance}.py
-tests/                       # 65 tests, no network
+└── utils/{env_file,paths,single_instance,timestamps}.py
+tests/                       # 121 tests, no network
 requirements.txt / requirements-dev.txt / pyproject.toml
 .env.example / .gitignore / Procfile / README.md / docs/PLAN.md
 ```
@@ -135,8 +155,8 @@ requirements.txt / requirements-dev.txt / pyproject.toml
 |---|---|---|
 | **0** | Inspection + plan | ✅ done |
 | **1** | Foundation + working Telethon bot skeleton (config, logging, client, startup/shutdown, single-instance, minimal handlers, tests) | ✅ done |
-| **2** | SQLite database layer: schema, connection, repositories, storage service | next |
-| **3** | Membership gating + student self-declaration + access policy | planned |
+| **2** | SQLite database layer: schema, connection, repositories, storage service | ✅ done |
+| **3** | Membership gating + student self-declaration + access policy | next |
 | **4** | Library browsing & document delivery + download stats | planned |
 | **5** | Admin tools: documents, categories, users, statistics | planned |
 | **6** | Deployment hardening: systemd/restart fallback, backups, final audit | planned |

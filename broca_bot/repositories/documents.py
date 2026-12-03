@@ -1,0 +1,188 @@
+"""Document persistence and access-level filtering."""
+
+from __future__ import annotations
+
+import sqlite3
+
+from broca_bot.repositories.database import Database
+from broca_bot.repositories.errors import wrap_db_errors
+from broca_bot.repositories.models import Document
+from broca_bot.utils.timestamps import utc_now_iso
+
+MATERIAL_TYPES = ("lecture_notes", "book", "summary", "review", "other")
+ACCESS_LEVELS = ("public", "isfahan_students")
+
+
+class DocumentsRepository:
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    @wrap_db_errors
+    def create(
+        self,
+        *,
+        title: str,
+        file_name: str,
+        stored_file_path: str,
+        category_id: int,
+        description: str | None = None,
+        file_extension: str | None = None,
+        mime_type: str | None = None,
+        file_size: int = 0,
+        material_type: str = "other",
+        access_level: str = "isfahan_students",
+        uploader_admin_id: int | None = None,
+    ) -> Document:
+        now = utc_now_iso()
+        with self._db.transaction() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO documents
+                    (title, description, file_name, stored_file_path, file_extension,
+                     mime_type, file_size, category_id, material_type, access_level,
+                     uploader_admin_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    title, description, file_name, stored_file_path, file_extension,
+                    mime_type, file_size, category_id, material_type, access_level,
+                    uploader_admin_id, now, now,
+                ),
+            )
+            return self._get(conn, cursor.lastrowid)
+
+    @wrap_db_errors
+    def get_by_id(self, document_id: int) -> Document | None:
+        with self._db.connection() as conn:
+            return self._get(conn, document_id)
+
+    @wrap_db_errors
+    def list_by_category(
+        self, category_id: int, *, active_only: bool = True
+    ) -> list[Document]:
+        sql = "SELECT * FROM documents WHERE category_id = ?"
+        if active_only:
+            sql += " AND is_active = 1"
+        sql += " ORDER BY created_at DESC, id DESC"
+        with self._db.connection() as conn:
+            rows = conn.execute(sql, (category_id,)).fetchall()
+            return [Document.from_row(row) for row in rows]
+
+    @wrap_db_errors
+    def list_accessible(
+        self,
+        is_isfahan_student: bool | None,
+        *,
+        category_id: int | None = None,
+        material_type: str | None = None,
+    ) -> list[Document]:
+        """Active documents visible to a user with the given self-declared status.
+
+        Students see everything active; everyone else sees only ``public``.
+        """
+        sql = "SELECT * FROM documents WHERE is_active = 1"
+        params: list[object] = []
+        if not is_isfahan_student:
+            sql += " AND access_level = 'public'"
+        if category_id is not None:
+            sql += " AND category_id = ?"
+            params.append(category_id)
+        if material_type is not None:
+            sql += " AND material_type = ?"
+            params.append(material_type)
+        sql += " ORDER BY created_at DESC, id DESC"
+        with self._db.connection() as conn:
+            rows = conn.execute(sql, params).fetchall()
+            return [Document.from_row(row) for row in rows]
+
+    @wrap_db_errors
+    def list_all(self, *, active_only: bool = True) -> list[Document]:
+        sql = "SELECT * FROM documents"
+        if active_only:
+            sql += " WHERE is_active = 1"
+        sql += " ORDER BY created_at DESC, id DESC"
+        with self._db.connection() as conn:
+            rows = conn.execute(sql).fetchall()
+            return [Document.from_row(row) for row in rows]
+
+    @wrap_db_errors
+    def search(self, query: str, *, limit: int = 50) -> list[Document]:
+        pattern = f"%{query}%"
+        with self._db.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM documents
+                WHERE is_active = 1 AND (title LIKE ? OR description LIKE ?)
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?
+                """,
+                (pattern, pattern, limit),
+            ).fetchall()
+            return [Document.from_row(row) for row in rows]
+
+    @wrap_db_errors
+    def set_access_level(self, document_id: int, access_level: str) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "UPDATE documents SET access_level = ?, updated_at = ? WHERE id = ?",
+                (access_level, utc_now_iso(), document_id),
+            )
+
+    @wrap_db_errors
+    def set_active(self, document_id: int, is_active: bool) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "UPDATE documents SET is_active = ?, updated_at = ? WHERE id = ?",
+                (int(is_active), utc_now_iso(), document_id),
+            )
+
+    @wrap_db_errors
+    def update(
+        self,
+        document_id: int,
+        *,
+        title: str | None = None,
+        description: str | None = None,
+        category_id: int | None = None,
+        material_type: str | None = None,
+    ) -> None:
+        fields: list[str] = []
+        params: list[object] = []
+        for column, value in (
+            ("title", title),
+            ("description", description),
+            ("category_id", category_id),
+            ("material_type", material_type),
+        ):
+            if value is not None:
+                fields.append(f"{column} = ?")
+                params.append(value)
+        if not fields:
+            return
+        fields.append("updated_at = ?")
+        params.append(utc_now_iso())
+        params.append(document_id)
+        with self._db.transaction() as conn:
+            conn.execute(
+                f"UPDATE documents SET {', '.join(fields)} WHERE id = ?", params
+            )
+
+    @wrap_db_errors
+    def delete(self, document_id: int) -> None:
+        with self._db.transaction() as conn:
+            conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
+
+    @wrap_db_errors
+    def count(self, *, active_only: bool = True) -> int:
+        sql = "SELECT COUNT(*) FROM documents"
+        if active_only:
+            sql += " WHERE is_active = 1"
+        with self._db.connection() as conn:
+            return int(conn.execute(sql).fetchone()[0])
+
+    @staticmethod
+    def _get(conn: sqlite3.Connection, document_id: int) -> Document | None:
+        row = conn.execute(
+            "SELECT * FROM documents WHERE id = ?", (document_id,)
+        ).fetchone()
+        return Document.from_row(row) if row else None

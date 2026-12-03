@@ -40,3 +40,21 @@ def _clean_logging():
         if getattr(handler, "_broca_handler", False):
             root.removeHandler(handler)
             handler.close()
+
+
+@pytest.fixture
+def db(tmp_path):
+    """A freshly initialized SQLite database in a temp directory."""
+    from broca_bot.repositories.database import Database
+
+    database = Database(tmp_path / "database" / "broca.sqlite3")
+    database.initialize()
+    return database
+
+
+@pytest.fixture
+def repos(db):
+    """All repositories wired to the temp database."""
+    from broca_bot.repositories import create_repositories
+
+    return create_repositories(db)
