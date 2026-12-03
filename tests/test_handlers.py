@@ -113,7 +113,9 @@ async def test_library_ready_shows_access_level(wired, repos):
     await find_callback_handler(client, texts.STUDENT_YES_CALLBACK_DATA)(FakeEvent(sender_id=42))
     event = FakeEvent(sender_id=42)
     await find_message_handler(client, "/library")(event)
-    assert event.replies[0][0] == texts.LIBRARY_READY_FULL
+    text = event.replies[0][0]
+    assert texts.LIBRARY_HOME in text
+    assert texts.LIBRARY_ACCESS_FULL in text
 
 
 async def test_admin_panel_accessible_without_onboarding(settings):

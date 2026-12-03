@@ -1,8 +1,9 @@
 # Broca Library — Technical Implementation Plan
 
-Phased delivery. **Phases 0–3 are complete** (plan; foundation + bot skeleton;
-SQLite data layer; user onboarding + membership + student status). Each phase is
-implemented, tested, and reported independently.
+Phased delivery. **Phases 0–4 are complete** (plan; foundation + bot skeleton;
+SQLite data layer; user onboarding + membership + student status; library
+browsing & document delivery). Each phase is implemented, tested, and reported
+independently.
 
 > **Revision after Phase 1:** per the Phase 1 request, the package is named
 > `broca_bot`, environment variables use the exact names specified
@@ -135,7 +136,37 @@ library, other = public only).
 - The `/admin` panel bypasses onboarding for configured `ADMIN_IDS`.
 - Wording is always "self-declared", never "verified".
 
-## 8. Delivered project structure (Phases 1–2)
+## 8. Library browsing & delivery (Phase 4 — delivered)
+
+`services/library.py` (`LibraryService`) resolves navigation state from SQLite
+only; `services/storage.py` (`DocumentStorage`) safely resolves stored files;
+`handlers/library.py` parses compact callbacks and renders results;
+`keyboards/library.py` builds the inline buttons.
+
+- **Dynamic categories**: the tree comes entirely from `categories` (roots via
+  `parent_id IS NULL`, children via `parent_id`). No semester/subject/course names
+  are hard-coded. Subtree document counts are computed per category from the
+  access-filtered document set.
+- **Navigation**: کتابخانه → دسته‌بندی → … → فایل‌های موجود → انتخاب فایل → دریافت
+  فایل. Back (to parent), home, and pagination (`DOCUMENTS_PER_PAGE = 5`). Callback
+  data is compact: `broca:lib:home`, `broca:lib:cat:<id>:<page>`,
+  `broca:lib:doc:<id>` — no paths or storage identifiers.
+- **Access filtering**: listings use `Documents.list_accessible(is_isfahan_student)`
+  so restricted (`isfahan_students`) and inactive documents never appear for
+  users without access; counts use the same filtered set.
+- **Server-side validation on every document request**: `request_document` re-runs
+  the full onboarding gate (registration → ban → **live** membership → student
+  status) via `OnboardingService.recheck`, then checks `is_active` and
+  `access_level`. Forged callback data / document IDs, inactive files, banned /
+  non-member / unverifiable users, and post-downgrade access are all rejected.
+  Intermediate category browsing uses fast stored-status checks for responsiveness,
+  but **delivery always re-validates everything**.
+- **Delivery**: Telethon `send_file` from the persistent `documents/` directory
+  using the stored relative path; `DocumentStorage.resolve` rejects traversal and
+  missing files. The original `file_name` is shown (never the internal path).
+  Successful sends are recorded via `Downloads.record_download`.
+
+## 9. Delivered project structure (Phases 1–4)
 
 ```
 broca_bot/
@@ -143,15 +174,15 @@ broca_bot/
 ├── config.py / logging_config.py / texts.py
 ├── core/telegram_client.py
 ├── handlers/{start,onboarding,membership,library,admin}.py
-├── services/{membership,onboarding}.py
+├── services/{membership,onboarding,library,storage}.py
 ├── repositories/
 │   ├── database.py / schema.py / models.py / errors.py
 │   ├── users.py / categories.py / documents.py
 │   ├── downloads.py / admin_actions.py / bot_settings.py
 │   └── __init__.py          # Repositories container / factory
-├── keyboards/user.py
+├── keyboards/{user,library}.py
 └── utils/{env_file,paths,single_instance,timestamps}.py
-tests/                       # 151 tests, no network
+tests/                       # 198 tests, no network
 requirements.txt / requirements-dev.txt / pyproject.toml
 .env.example / .gitignore / Procfile / README.md / docs/PLAN.md
 ```
@@ -159,7 +190,7 @@ requirements.txt / requirements-dev.txt / pyproject.toml
 `data/` and `documents/` from the reference layout are realized under
 `BROCA_DATA_DIR` outside the checkout (persistence rule), not in the repository.
 
-## 9. Phases
+## 10. Phases
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -167,14 +198,14 @@ requirements.txt / requirements-dev.txt / pyproject.toml
 | **1** | Foundation + working Telethon bot skeleton (config, logging, client, startup/shutdown, single-instance, minimal handlers, tests) | ✅ done |
 | **2** | SQLite database layer: schema, connection, repositories, storage service | ✅ done |
 | **3** | Membership gating + student self-declaration + access policy | ✅ done |
-| **4** | Library browsing & document delivery + download stats | next |
-| **5** | Admin tools: documents, categories, users, statistics | planned |
+| **4** | Library browsing & document delivery + download stats | ✅ done |
+| **5** | Admin tools: documents, categories, users, statistics | next |
 | **6** | Deployment hardening: systemd/restart fallback, backups, final audit | planned |
 
 Out of scope unless requested: payments, real identity verification, non-SQLite
 stores, web UI, languages beyond Persian.
 
-## 10. Deployment — Altare persistent sandbox (Phase 6)
+## 11. Deployment — Altare persistent sandbox (Phase 6)
 
 - All state in `BROCA_DATA_DIR` outside the checkout; session/DB/documents
   survive restarts and crashes.
@@ -182,21 +213,27 @@ stores, web UI, languages beyond Persian.
 - `Procfile` (`worker: python -m broca_bot`) already present for process managers.
 - Backup = copy `BROCA_DATA_DIR`.
 
-## 11. Testing strategy
+## 12. Testing strategy
 
 - `pytest` + `pytest-asyncio`; no network, no real Telegram calls.
 - Config/validation, `.env` parsing, paths, single-instance lock, logging,
   membership service (mocked invoker), handlers (fake client/event), and startup
   /graceful-shutdown (fake client + injected stop event / real signal).
+- Phase 4: library service (dynamic categories, subtree counts, access filtering,
+  pagination, document-request validation), storage resolver (traversal/missing
+  rejected), and handlers (navigation callbacks, delivery + download recording,
+  forged IDs, banned/non-member/unverifiable users, post-downgrade access). A real
+  `CallbackQuery.Event` subclass exercises the edit path; `FakeClient.send_file`
+  captures deliveries.
 - Per-phase manual smoke checklist with real credentials kept in deployment docs.
 
-## 12. Dependencies (minimal)
+## 13. Dependencies (minimal)
 
 - Runtime: `telethon` (1.x) — the only runtime dependency.
 - Dev: `pytest`, `pytest-asyncio`, `ruff`.
 - Everything else is Python standard library.
 
-## 13. Open points / prerequisites
+## 14. Open points / prerequisites
 
 1. Real `BOT_TOKEN`, `API_ID`, `API_HASH` must be supplied via environment to run
    against Telegram. Phase 1 was demonstrated offline (`--check` + a stub-client
@@ -205,3 +242,7 @@ stores, web UI, languages beyond Persian.
    `GetParticipantRequest` membership checks work.
 3. Exact persistent mount path on Altare: default `~/broca-data`; override with
    `BROCA_DATA_DIR` if the platform exposes a specific volume.
+4. Phase 4 delivers files already referenced by stored relative paths under
+   `documents/`. Admin upload/CRUD (populating those files and categories through
+   the bot) arrives in Phase 5; until then, files are placed on persistent storage
+   and registered in SQLite by the existing repositories.

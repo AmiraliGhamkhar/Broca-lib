@@ -13,8 +13,10 @@ from telethon import TelegramClient
 from broca_bot.config import Settings
 from broca_bot.repositories import Repositories, create_repositories
 from broca_bot.repositories.database import Database
+from broca_bot.services.library import LibraryService
 from broca_bot.services.membership import MembershipService
 from broca_bot.services.onboarding import OnboardingService
+from broca_bot.services.storage import DocumentStorage
 
 
 def register_handlers(
@@ -26,16 +28,19 @@ def register_handlers(
 ) -> None:
     from broca_bot.handlers import admin, library, membership, onboarding, start
 
+    if repos is None:
+        database = Database(settings.database_path)
+        database.initialize()
+        repos = create_repositories(database)
     if onboarding_service is None:
-        if repos is None:
-            database = Database(settings.database_path)
-            database.initialize()
-            repos = create_repositories(database)
         membership_service = MembershipService(client, settings.channel_username)
         onboarding_service = OnboardingService(repos.users, membership_service)
+
+    library_service = LibraryService(repos, onboarding_service)
+    storage = DocumentStorage(settings.documents_dir)
 
     start.register(client, settings, onboarding_service)
     onboarding.register(client, settings, onboarding_service)
     membership.register(client, settings, onboarding_service)
-    library.register(client, settings, onboarding_service)
+    library.register(client, settings, library_service, storage)
     admin.register(client, settings)

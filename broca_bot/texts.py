@@ -40,16 +40,21 @@ BANNED = (
 )
 BANNED_REASON = "\nدلیل: {reason}"
 
-# --- Library (gated placeholder until Phase 4) ------------------------------
+# --- Library browsing (Phase 4) ---------------------------------------------
 
-LIBRARY_READY_FULL = (
-    "📚 شما به کل کتابخانه دسترسی دارید.\n"
-    "بخش مرور و دریافت فایل‌ها در مرحلهٔ بعدی فعال می‌شود."
-)
-LIBRARY_READY_PUBLIC = (
-    "📚 شما به بخش عمومی کتابخانه دسترسی دارید.\n"
-    "بخش مرور و دریافت فایل‌ها در مرحلهٔ بعدی فعال می‌شود."
-)
+LIBRARY_HOME = "📚 کتابخانه بروکا\n\nدسته‌بندی مورد نظر را انتخاب کنید."
+LIBRARY_ACCESS_LINE = "\nسطح دسترسی شما: {access}"
+LIBRARY_ACCESS_FULL = "کامل (دانشجویی)"
+LIBRARY_ACCESS_PUBLIC = "عمومی"
+LIBRARY_CATEGORY_HEADER = "📚 {name}"
+LIBRARY_CATEGORY_COUNTS = "\n\n📄 {total} فایل — صفحهٔ {page}/{total_pages}"
+LIBRARY_EMPTY_CATEGORY = "\n\nاین دسته‌بندی هنوز فایل یا زیردسته‌ای ندارد."
+LIBRARY_EMPTY_HOME = "\n\nکتابخانه هنوز دسته‌بندی‌ای ندارد."
+LIBRARY_CATEGORY_NOT_FOUND = "این دسته‌بندی یافت نشد یا غیرفعال است."
+LIBRARY_DOC_NOT_AVAILABLE = "این فایل در حال حاضر در دسترس نیست."
+LIBRARY_ACCESS_DENIED = "شما به این فایل دسترسی ندارید."
+LIBRARY_DELIVERY_ERROR = "در ارسال فایل خطایی رخ داد. لطفاً دوباره تلاش کنید."
+LIBRARY_DOWNLOAD_CAPTION = "📄 {title}"
 
 # --- Help / admin -----------------------------------------------------------
 
@@ -78,8 +83,13 @@ ADMIN_PANEL = (
 JOIN_CHANNEL_BUTTON = "📢 عضویت در کانال بروکا"
 CHECK_MEMBERSHIP_BUTTON = "✅ بررسی عضویت"
 LIBRARY_BUTTON = "📚 ورود به کتابخانه"
+BACK_BUTTON = "🔙 بازگشت"
+HOME_BUTTON = "🏠 خانه"
+PREV_BUTTON = "◀️ قبلی"
+NEXT_BUTTON = "بعدی ▶️"
 
 MEMBERSHIP_CALLBACK_DATA = b"broca:check_membership"
 STUDENT_YES_CALLBACK_DATA = b"broca:student_yes"
 STUDENT_NO_CALLBACK_DATA = b"broca:student_no"
-LIBRARY_CALLBACK_DATA = b"broca:open_library"
+LIBRARY_CALLBACK_DATA = b"broca:lib:home"
+LIBRARY_CALLBACK_PREFIX = b"broca:lib:"

@@ -9,9 +9,10 @@ Linux sandbox with a single runtime dependency.
 - Student status is **self-declared**, never official identity verification.
 - Implementation plan & roadmap: [docs/PLAN.md](docs/PLAN.md)
 
-**Status: Phase 3 complete** — foundation, bot skeleton, SQLite data layer, and
+**Status: Phase 4 complete** — foundation, bot skeleton, SQLite data layer,
 user onboarding (registration, mandatory channel membership, self-declared
-student status). Library delivery and full admin workflows arrive next.
+student status), and the full library browsing & document-delivery system.
+Admin management workflows arrive next.
 
 ## What works
 
@@ -45,7 +46,27 @@ student status). Library delivery and full admin workflows arrive next.
 - Membership recheck callback; `/library` is gated by the same onboarding flow.
 - The `/admin` panel stays accessible to configured admins even without onboarding.
 
-Not implemented yet: library browsing/delivery and full admin tools.
+**Phase 4 — library browsing & document delivery**
+- **Fully dynamic hierarchical categories** read from SQLite (e.g. علوم پایه →
+  ترم → درس → فایل‌ها). No semesters, subjects, or course names are hard-coded;
+  any tree an admin creates is browsable.
+- Inline-button navigation: **کتابخانه → دسته‌بندی → … → فایل‌های موجود → انتخاب
+  فایل → دریافت فایل**, with **back**, **home**, and **pagination** (5 files per
+  page), clear category titles, and accessible document counts per category.
+- **Access-filtered listings**: students see `public` + `isfahan_students`
+  documents; non-students see `public` only. Restricted and inactive documents
+  never appear in listings or counts.
+- **Server-side validation on every document request** — not just hidden buttons.
+  Delivery re-runs the full gate (registration → ban → **live** membership →
+  student status) and checks the document's active state and access level, so
+  forged callback data or document IDs cannot bypass restrictions.
+- Files are sent from persistent storage via Telethon `send_file` using the stored
+  **relative** path; a safe resolver rejects path traversal and missing files.
+  Internal storage paths/identifiers are never shown to users. Each successful
+  delivery is recorded through `Downloads.record_download`.
+
+Not implemented yet: full admin tools (document/category management, uploads,
+user administration, statistics).
 
 > **Telegram setup:** add the bot as an **administrator of @BrocaMed** so it can
 > verify membership. No extra admin permissions (posting, deleting, etc.) are
@@ -60,7 +81,7 @@ Broca-lib/
 │   ├── config.py  logging_config.py  texts.py
 │   ├── core/telegram_client.py
 │   ├── handlers/{start,onboarding,membership,library,admin}.py
-│   ├── services/{membership,onboarding}.py
+│   ├── services/{membership,onboarding,library,storage}.py
 │   ├── repositories/
 │   │   ├── database.py         # engine: connections, WAL, transactions, init
 │   │   ├── schema.py           # idempotent DDL + schema version
@@ -69,9 +90,9 @@ Broca-lib/
 │   │   ├── users.py  categories.py  documents.py
 │   │   ├── downloads.py  admin_actions.py  bot_settings.py
 │   │   └── __init__.py         # Repositories container / factory
-│   ├── keyboards/user.py
+│   ├── keyboards/{user,library}.py
 │   └── utils/{env_file,paths,single_instance,timestamps}.py
-├── tests/                      # 151 tests, no network
+├── tests/                      # 198 tests, no network
 ├── docs/PLAN.md
 ├── requirements.txt  requirements-dev.txt  pyproject.toml
 ├── .env.example  .gitignore  Procfile
@@ -139,7 +160,10 @@ On startup the database schema is created automatically if missing. Stop with
   `AdminActions`, `BotSettings`. All SQL is parameterized; business rules live
   here, not in Telegram handlers.
 - **Access levels**: `public` (everyone) and `isfahan_students` (self-declared
-  students). `Documents.list_accessible(...)` enforces the filter.
+  students). `Documents.list_accessible(...)` enforces the filter for listings,
+  and `LibraryService.request_document(...)` re-validates access server-side on
+  every delivery (registration, ban, live membership, student status, document
+  active state, and access level).
 - **Material types**: `lecture_notes`, `book`, `summary`, `review`, `other`.
 - **Download tracking**: `Downloads.record_download(...)` inserts a log row and
   increments the document counter in a single atomic transaction.
@@ -163,7 +187,7 @@ $BROCA_DATA_DIR/              # recommended production root: /var/lib/broca
 ## Testing & linting
 
 ```bash
-python -m pytest -q           # 151 tests, no network required
+python -m pytest -q           # 198 tests, no network required
 ruff check broca_bot tests
 ```
 
@@ -171,7 +195,11 @@ Database tests cover initialization, user creation, duplicate Telegram IDs,
 category hierarchy (incl. cycle prevention), document insertion, access-level
 filtering, download tracking, and concurrent writes. Onboarding tests cover every
 branch (banned, join, fail-closed, ask, ready), membership error handling, the
-student-answer callbacks, admin bypass, and the library gate.
+student-answer callbacks, admin bypass, and the library gate. Library tests cover
+dynamic category navigation, subtree document counts, access-filtered listings,
+pagination, safe file resolution (path traversal rejected), document delivery and
+download recording, and bypass attempts (forged IDs, inactive/restricted files,
+banned/non-member/unverifiable users, and post-downgrade access).
 
 ## Roadmap
 
@@ -181,6 +209,6 @@ student-answer callbacks, admin bypass, and the library gate.
 | 1 | Foundation + working bot skeleton | ✅ done |
 | 2 | SQLite database layer & repositories | ✅ done |
 | 3 | Membership gating + student self-declaration + access policy | ✅ done |
-| 4 | Library browsing & document delivery + download stats | next |
-| 5 | Admin tools (documents, categories, users, statistics) | planned |
+| 4 | Library browsing & document delivery + download stats | ✅ done |
+| 5 | Admin tools (documents, categories, users, statistics) | next |
 | 6 | Deployment hardening & backups | planned |

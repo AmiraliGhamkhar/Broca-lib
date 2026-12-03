@@ -6,6 +6,7 @@ import asyncio
 from types import SimpleNamespace
 
 from telethon import events
+from telethon.tl.types import PeerUser
 
 from broca_bot.services.membership import MembershipResult
 
@@ -20,6 +21,8 @@ class FakeClient:
         self.disconnect_called = False
         self.start_error: Exception | None = None
         self.me = SimpleNamespace(id=111, username="broca_test_bot")
+        self.sent_files: list[dict] = []
+        self.send_file_error: Exception | None = None
         self._disconnected: asyncio.Future | None = None
 
     @property
@@ -49,6 +52,20 @@ class FakeClient:
         self.calls.append(request)
         return SimpleNamespace(participant=SimpleNamespace(user_id=1))
 
+    async def send_file(self, entity, file, *, caption=None, force_document=False, attributes=None):
+        if self.send_file_error is not None:
+            raise self.send_file_error
+        self.sent_files.append(
+            {
+                "entity": entity,
+                "file": file,
+                "caption": caption,
+                "force_document": force_document,
+                "attributes": attributes,
+            }
+        )
+        return SimpleNamespace(id=len(self.sent_files))
+
 
 class FakeEvent:
     """Captures replies/answers instead of sending them to Telegram."""
@@ -76,6 +93,33 @@ class FakeEvent:
         self.answers.append((args, kwargs))
 
     async def edit(self, text: str, buttons=None) -> None:
+        self.edits.append((text, buttons))
+
+
+class FakeCallbackEvent(events.CallbackQuery.Event):
+    """A real ``CallbackQuery.Event`` so ``isinstance`` edit-paths are exercised.
+
+    Only the attributes handlers touch are populated; network methods are
+    replaced with in-memory capture. ``edit_error`` forces the reply fallback.
+    """
+
+    def __init__(self, sender_id: int = 42, data: bytes = b"", chat_id: int | None = None) -> None:
+        query = SimpleNamespace(user_id=sender_id, data=data)
+        super().__init__(query, PeerUser(sender_id if chat_id is None else chat_id), 1)
+        self.replies: list[tuple[str, object]] = []
+        self.answers: list[tuple] = []
+        self.edits: list[tuple[str, object]] = []
+        self.edit_error: Exception | None = None
+
+    async def reply(self, text: str, buttons=None) -> None:
+        self.replies.append((text, buttons))
+
+    async def answer(self, *args, **kwargs) -> None:
+        self.answers.append((args, kwargs))
+
+    async def edit(self, text: str, buttons=None) -> None:
+        if self.edit_error is not None:
+            raise self.edit_error
         self.edits.append((text, buttons))
 
 
