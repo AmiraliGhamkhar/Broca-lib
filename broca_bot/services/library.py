@@ -15,10 +15,9 @@ never against what the keyboard implied:
   (itself and every ancestor) is active. A deactivated branch hides its subtree,
   so an ID smuggled into a callback cannot reach a file the library no longer
   shows.
-* Repeated and replayed presses are refused for a short window per user and
-  document (:meth:`LibraryService.begin_delivery`), so one button cannot be held
-  down to farm files or inflate download counts, and an old message's button
-  cannot be re-used to re-deliver.
+* Repeated presses are refused for a short in-process window per user and
+  document (:meth:`LibraryService.begin_delivery`). A valid old button may be
+  used again after that cooldown; this is not durable replay prevention.
 """
 
 from __future__ import annotations
@@ -62,6 +61,7 @@ class LibraryView:
     total_pages: int
     total_documents: int
     parent_id: int | None
+    has_full_access: bool = False
     # Pagination spans two independent lists (subcategories, documents), so each
     # carries its own page count; ``page`` above is the document page.
     category_page: int = 0
@@ -106,7 +106,11 @@ class LibraryService:
         if outcome.step is not OnboardingStep.READY:
             return outcome
         return await self._build_view(
-            outcome.user, category=None, page=0, category_page=category_page
+            outcome.user,
+            category=None,
+            page=0,
+            category_page=category_page,
+            has_full_access=outcome.access_level is LibraryAccess.FULL,
         )
 
     async def category(
@@ -118,12 +122,12 @@ class LibraryService:
         delivery also guards navigation, so a stale keyboard cannot walk into a
         branch the library has withdrawn.
         """
-        # Browsing counts as activity; the repository no-ops unless the stored
-        # timestamp is already stale, so this stays a single cheap statement.
-        await asyncio.to_thread(self._repos.users.touch_last_seen_if_stale, telegram_id)
-        user = await self._library_user(telegram_id)
-        if user is None:
-            return await self._onboarding.recheck(telegram_id)
+        # Every category callback is a fresh protected entry point. A user who
+        # left the channel since opening the library must not see its contents.
+        outcome = await self._onboarding.recheck(telegram_id)
+        if outcome.step is not OnboardingStep.READY:
+            return outcome
+        user = outcome.user
         category = await asyncio.to_thread(self._repos.categories.get_by_id, category_id)
         if category is None or not category.is_active:
             return None
@@ -131,7 +135,11 @@ class LibraryService:
         if not visible:
             return None
         return await self._build_view(
-            user, category=category, page=page, category_page=category_page
+            user,
+            category=category,
+            page=page,
+            category_page=category_page,
+            has_full_access=outcome.access_level is LibraryAccess.FULL,
         )
 
     async def request_document(self, telegram_id: int, document_id: int) -> DocumentRequest:
@@ -151,9 +159,7 @@ class LibraryService:
             return DocumentRequest(DocumentRequestStatus.NOT_AVAILABLE)
         # The category chain decides reachability: an ID can be forged, but a
         # deactivated branch must stay invisible all the way down.
-        visible = await asyncio.to_thread(
-            self._repos.categories.is_visible, document.category_id
-        )
+        visible = await asyncio.to_thread(self._repos.categories.is_visible, document.category_id)
         if not visible:
             return DocumentRequest(DocumentRequestStatus.NOT_AVAILABLE)
         if (
@@ -161,9 +167,7 @@ class LibraryService:
             and outcome.access_level is not LibraryAccess.FULL
         ):
             return DocumentRequest(DocumentRequestStatus.ACCESS_DENIED)
-        return DocumentRequest(
-            DocumentRequestStatus.GRANTED, document=document, user=outcome.user
-        )
+        return DocumentRequest(DocumentRequestStatus.GRANTED, document=document, user=outcome.user)
 
     # --- anti-replay -------------------------------------------------------
 
@@ -204,13 +208,6 @@ class LibraryService:
     async def record_download(self, user_id: int, document_id: int) -> None:
         await asyncio.to_thread(self._repos.downloads.record_download, user_id, document_id)
 
-    async def _library_user(self, telegram_id: int) -> User | None:
-        """Fast path for intermediate navigation: registered, not banned, answered."""
-        user = await asyncio.to_thread(self._repos.users.get_by_telegram_id, telegram_id)
-        if user is None or user.is_banned or user.is_isfahan_student is None:
-            return None
-        return user
-
     async def _build_view(
         self,
         user: User,
@@ -218,11 +215,10 @@ class LibraryService:
         category: Category | None,
         page: int,
         category_page: int = 0,
+        has_full_access: bool = False,
     ) -> LibraryView:
         categories = await asyncio.to_thread(self._repos.categories.list_all, active_only=True)
-        accessible = await asyncio.to_thread(
-            self._repos.documents.list_accessible, user.is_isfahan_student
-        )
+        accessible = await asyncio.to_thread(self._repos.documents.list_accessible, has_full_access)
         counts = self._subtree_counts(categories, accessible)
 
         # Children of the current category (roots when at home); the back target
@@ -242,9 +238,7 @@ class LibraryService:
         ]
 
         documents = (
-            [d for d in accessible if d.category_id == category.id]
-            if category is not None
-            else []
+            [d for d in accessible if d.category_id == category.id] if category is not None else []
         )
         total = len(documents)
         total_pages = max(1, (total + DOCUMENTS_PER_PAGE - 1) // DOCUMENTS_PER_PAGE)
@@ -261,15 +255,14 @@ class LibraryService:
             total_pages=total_pages,
             total_documents=total,
             parent_id=back_parent_id,
+            has_full_access=has_full_access,
             category_page=category_page,
             category_total_pages=category_total_pages,
             total_categories=len(children),
         )
 
     @staticmethod
-    def _subtree_counts(
-        categories: list[Category], accessible: list[Document]
-    ) -> dict[int, int]:
+    def _subtree_counts(categories: list[Category], accessible: list[Document]) -> dict[int, int]:
         """Accessible document count per category subtree (memoized DFS)."""
         direct = Counter(d.category_id for d in accessible)
         children: dict[int | None, list[int]] = defaultdict(list)
@@ -286,6 +279,8 @@ class LibraryService:
             counts[category_id] = total
             return total
 
-        for c in categories:
-            subtree(c.id)
+        # Only rooted branches can be navigated. Ignore orphan/cyclic data
+        # rather than recursing forever if a database was corrupted externally.
+        for category_id in children.get(None, []):
+            subtree(category_id)
         return counts

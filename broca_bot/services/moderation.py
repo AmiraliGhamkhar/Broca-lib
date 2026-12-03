@@ -26,9 +26,13 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from typing import Protocol
 
 from broca_bot.repositories.models import User
-from broca_bot.repositories.users import UsersRepository
+
+
+class UserReader(Protocol):
+    def get_by_telegram_id(self, telegram_id: int) -> User | None: ...
 
 
 @dataclass(frozen=True)
@@ -56,7 +60,7 @@ class AccessCheck:
 class ModerationService:
     """Read-side ban gate (writes live in :class:`AdminUserService`)."""
 
-    def __init__(self, users: UsersRepository) -> None:
+    def __init__(self, users: UserReader) -> None:
         self._users = users
 
     async def check(self, telegram_id: int | None) -> AccessCheck:
@@ -85,8 +89,3 @@ class ModerationService:
         """Convenience wrapper: the notice when banned, otherwise ``None``."""
         check = await self.check(telegram_id)
         return check.notice
-
-    async def delete_user_data_guard(self, telegram_id: int) -> bool:
-        """Whether this ID is currently banned (used to skip download logging)."""
-        check = await self.check(telegram_id)
-        return not check.allowed

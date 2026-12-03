@@ -23,19 +23,48 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from telethon import TelegramClient, events
 
 from broca_bot import texts
 from broca_bot.config import Settings
+from broca_bot.handlers.moderation import is_private_event
 from broca_bot.handlers.rendering import answer, send_text
 from broca_bot.keyboards import admin as kbd
 from broca_bot.services.admin_common import AdminAuthorizationError, AdminError
+from broca_bot.utils.formatting import parse_non_negative_sqlite_int
+
+if TYPE_CHECKING:
+    from broca_bot.services.admin_audit import AdminAuditService
+    from broca_bot.services.admin_categories import AdminCategoryService
+    from broca_bot.services.admin_documents import AdminDocumentService
+    from broca_bot.services.admin_stats import AdminStatsService
+    from broca_bot.services.admin_upload import AdminUploadService
+    from broca_bot.services.admin_users import AdminUserService
+    from broca_bot.services.storage import DocumentStorage
 
 logger = logging.getLogger(__name__)
 
 # A literal segment in a route pattern; anything else is a captured argument.
 _TOKEN = "*"
+
+# These callbacks advance an existing multi-step workflow or its search context.
+# Other admin callbacks start a new action and must abandon old prompts/uploads.
+_CONTINUE_ACTIONS = frozenset(
+    {
+        "addpg",
+        "upcat",
+        "upskip",
+        "upmat",
+        "upacc",
+        "upok",
+        "ubanok",
+        "ubanapply",
+        "usearchp",
+        "dsearchp",
+    }
+)
 
 
 class FlowError(AdminError):
@@ -90,9 +119,9 @@ class PromptManager:
     """One registry for every multi-step free-text prompt (per admin, expiring).
 
     One admin has at most one active prompt; starting another replaces it, and a
-    prompt older than the TTL is dropped rather than applied to new text. Because
-    navigation clears prompts, a stale keyboard can never execute an action the
-    admin has already walked away from.
+    prompt older than the TTL is dropped rather than applied to new text.
+    Navigation clears prompts, but callbacks not tied to a prompt can still work
+    from old keyboards after the usual authorization and validation checks.
     """
 
     def __init__(self, ttl_seconds: int = PROMPT_TTL_SECONDS) -> None:
@@ -163,15 +192,13 @@ class AdminRouter:
             ints = tuple(False for _ in parts)
         if len(ints) != len(parts):
             raise ValueError(f"route {action!r}: {len(ints)} type flags for {len(parts)} args")
-        self._routes.append(
-            Route(action=action, pattern=parts, handler=handler, ints=tuple(ints))
-        )
+        self._routes.append(Route(action=action, pattern=parts, handler=handler, ints=tuple(ints)))
 
     @staticmethod
     def validate(route: Route, args: list[str]) -> bool:
         """Reject malformed arguments (e.g. a non-numeric id) before dispatch."""
         for value, must_be_int in zip(args, route.ints, strict=True):
-            if must_be_int and not (value.isascii() and value.isdigit()):
+            if must_be_int and parse_non_negative_sqlite_int(value) is None:
                 return False
         return True
 
@@ -211,6 +238,7 @@ class AdminRouter:
         ]
         if not matches:
             return None, args
+
         # Prefer the most specific pattern (the most literal segments); on a tie,
         # refuse to guess rather than risk running the wrong action.
         def specificity(route: Route) -> int:
@@ -231,7 +259,7 @@ class AdminPresenter:
 
     client: TelegramClient
     settings: Settings
-    services: object  # AdminServices bundle (see handlers/__init__.py)
+    services: AdminServices
     router: AdminRouter = field(default_factory=AdminRouter)
     prompts: PromptManager = field(default_factory=PromptManager)
     # prompt kind -> async handler(event, prompt) -> Render | None
@@ -242,7 +270,7 @@ class AdminPresenter:
     # --- authorization --------------------------------------------------
 
     def authorized(self, event) -> bool:
-        return self.settings.is_admin(getattr(event, "sender_id", None))
+        return is_private_event(event) and self.settings.is_admin(getattr(event, "sender_id", None))
 
     # --- registration ---------------------------------------------------
 
@@ -265,34 +293,58 @@ class AdminPresenter:
         async def on_callback(event: events.CallbackQuery.Event) -> None:
             if not self.authorized(event):
                 # Forged callback (or non-admin) — reject, never execute.
-                await event.answer(texts.ADMIN_ONLY, alert=True)
+                await answer(event, texts.ADMIN_ONLY, alert=True)
                 logger.warning("unauthorized admin callback from %s", event.sender_id)
                 return
             route, args = self.router.parse(event.data or b"")
             if route is None:
                 # Stale callback from an old message after a restart: recover by
                 # showing the main panel instead of failing silently.
-                await event.answer(texts.ADMIN_PENDING_EXPIRED, alert=True)
+                await answer(event, texts.ADMIN_PENDING_EXPIRED, alert=True)
                 await self.show_panel(event)
                 return
             try:
+                prompt = self.prompts.current(event.sender_id)
+                search_detail = prompt is not None and (
+                    (route.action == "user" and prompt.kind == "user_search_query")
+                    or (
+                        route.action == "doc"
+                        and prompt.kind == "doc_search"
+                        and len(args) > 1
+                        and args[1] == "search"
+                        and "query" in prompt.extra
+                    )
+                )
+                if route.action not in _CONTINUE_ACTIONS and not search_detail:
+                    await self.cancel_sessions(event.sender_id)
                 result = await route.handler(event, *args)
             except AdminAuthorizationError:
-                await event.answer(texts.ADMIN_ONLY, alert=True)
+                await answer(event, texts.ADMIN_ONLY, alert=True)
                 return
             except AdminError as exc:
                 await self.show_error(event, exc, edit=True)
                 return
             except Exception:
                 logger.exception("admin callback %s failed", route.action)
-                await event.answer(texts.ADMIN_ERROR, alert=True)
+                await answer(event, texts.ADMIN_ERROR, alert=True)
                 return
             if result is None:
-                await event.answer()
+                await answer(event)
                 return
             await self.apply(event, result)
 
         self.client.add_event_handler(on_callback, events.CallbackQuery(pattern=rb"^broca:adm:"))
+
+        async def on_user_navigation(event: events.CallbackQuery.Event) -> None:
+            # Telethon dispatches to every matching handler, not just the first.
+            # Leaving the panel via a library/onboarding button must discard the
+            # admin's old free-text prompt and any staged upload.
+            if self.authorized(event):
+                await self.cancel_sessions(event.sender_id)
+
+        self.client.add_event_handler(
+            on_user_navigation, events.CallbackQuery(pattern=rb"^broca:(?!adm:)")
+        )
 
     def register_messages(self) -> None:
         """The single incoming-message listener for the whole admin panel."""
@@ -301,8 +353,11 @@ class AdminPresenter:
             if not self.authorized(event):
                 return  # non-admins are simply ignored; nothing to leak
             text = (event.text or "").strip()
-            if text.startswith("/"):
-                return  # let command handlers run (/admin, /start, /library, ...)
+            if text.startswith("/") or text == texts.LIBRARY_BUTTON:
+                # Command/library handlers also receive this update. A persistent
+                # keyboard press must never become the answer to an admin prompt.
+                await self.cancel_sessions(event.sender_id)
+                return
             if getattr(event.message, "document", None) is not None:
                 handler = self.message_handlers.get("file")
                 if handler is not None:
@@ -319,7 +374,7 @@ class AdminPresenter:
             if not text:
                 return
             for fallback in self.fallbacks:
-                if await self._run_message(event, fallback, prompt, quiet=True) is not False:
+                if await self._run_message(event, fallback, prompt, quiet=True):
                     return
 
         self.client.add_event_handler(on_message, events.NewMessage(incoming=True))
@@ -331,8 +386,12 @@ class AdminPresenter:
             await send_text(event, texts.ADMIN_ONLY)
             return False
         except AdminError as exc:
-            await self.reply(event, Screen("⚠️ " + _error_message(self.error_text, exc),
-                                           kbd.cancel_keyboard("documents")))
+            await self.reply(
+                event,
+                Screen(
+                    "⚠️ " + _error_message(self.error_text, exc), kbd.cancel_keyboard("documents")
+                ),
+            )
             return True
         except Exception:
             logger.exception("admin message handler failed")
@@ -341,6 +400,11 @@ class AdminPresenter:
             return False
         if result is None:
             return None
+        # Consume a completed prompt, but retain a replacement deliberately set
+        # by a multi-step handler (e.g. upload title → description, or ban reason
+        # → confirmation) and retain prompts when validation raises an error.
+        if prompt is not None and self.prompts.current(event.sender_id) is prompt:
+            self.prompts.clear(event.sender_id)
         await self.apply(event, result)
         return True
 
@@ -353,7 +417,7 @@ class AdminPresenter:
             if not screen.text:
                 return
         else:
-            await event.answer()
+            await answer(event)
         await self.show(event, screen, edit=result.edit)
 
     # --- rendering ------------------------------------------------------
@@ -362,7 +426,10 @@ class AdminPresenter:
         # Shared sender: escapes for HTML *and* sets parse_mode, so an admin
         # entering "<" sees a literal character rather than a dropped tag or a
         # visible "&amp;". See handlers/rendering.py.
-        await send_text(event, screen.text, buttons=screen.buttons, edit=edit)
+        # Never try to edit an incoming user message: only callback messages
+        # belong to the bot. Reply directly for free-text prompt responses.
+        should_edit = edit and isinstance(event, events.CallbackQuery.Event)
+        await send_text(event, screen.text, buttons=screen.buttons, edit=should_edit)
 
     async def reply(self, event, screen: Screen) -> None:
         await self.show(event, screen, edit=False)
@@ -378,8 +445,15 @@ class AdminPresenter:
         )
         return Screen(text=text, buttons=kbd.panel_keyboard())
 
+    async def cancel_sessions(self, admin_id: int) -> None:
+        """Clear all per-admin prompt, document-edit and upload state."""
+        self.prompts.clear(admin_id)
+        self.services.documents.cancel_edit(admin_id)
+        if self.services.upload.get(admin_id) is not None:
+            await self.services.upload.cancel(admin_id)
+
     async def show_panel(self, event) -> None:
-        self.prompts.clear(event.sender_id)
+        await self.cancel_sessions(event.sender_id)
         await self.apply(event, render(self.panel_screen().text, kbd.panel_keyboard()))
 
     # --- errors ---------------------------------------------------------
@@ -416,13 +490,13 @@ class AdminServices:
     """Composition bundle passed to every admin handler module."""
 
     version: str
-    categories: object
-    documents: object
-    users: object
-    stats: object
-    audit: object
-    upload: object  # AdminUploadService
-    storage: object  # DocumentStorage
+    categories: AdminCategoryService
+    documents: AdminDocumentService
+    users: AdminUserService
+    stats: AdminStatsService
+    audit: AdminAuditService
+    upload: AdminUploadService
+    storage: DocumentStorage
 
 
 __all__ = [

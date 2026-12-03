@@ -15,6 +15,8 @@ async def test_build_client_session_outside_repo(settings):
         assert isinstance(client, TelegramClient)
         # Session file lives under the persistent data dir, not the repo.
         assert str(settings.data_dir) in client.session.filename
+        assert client.parse_mode is None  # document captions remain literal text
+        assert client._no_updates  # authentication must finish before processing updates
         assert not client.is_connected()
     finally:
         await client.disconnect()

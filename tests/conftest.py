@@ -18,6 +18,7 @@ def valid_env(tmp_path):
             "BOT_TOKEN": "123456789:AAH-test-token-value",
             "API_ID": "12345",
             "API_HASH": "0123456789abcdef0123456789abcdef",
+            "ADMIN_IDS": "6094930586,163670493",
             "BROCA_DATA_DIR": str(tmp_path / "broca-data"),
         }
         env.update(overrides)

@@ -97,6 +97,7 @@ def register(presenter: AdminPresenter) -> None:
         page = max(0, int(page_arg))
         limit = texts.ACTIVITY_PAGE_SIZE
         feed = await stats.activity(event.sender_id, page=page, limit=limit)
+        page = feed.registrations.page
         # The three streams are independent tables, so a page exists while any
         # of them still has rows beyond the current window.
         has_more = any(
@@ -173,9 +174,7 @@ def _registration_items(feed) -> str:
     if not feed.registrations.items:
         return texts.ACTIVITY_EMPTY
     return "\n".join(
-        texts.ACTIVITY_REGISTRATION_ITEM.format(
-            name=_user_label(user), date=user.created_at[:10]
-        )
+        texts.ACTIVITY_REGISTRATION_ITEM.format(name=_user_label(user), date=user.created_at[:10])
         for user in feed.registrations.items
     )
 

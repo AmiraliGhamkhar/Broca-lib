@@ -6,9 +6,8 @@ counted. Two helpers are the exception and deliberately so:
 
 * the **storage** figures walk the documents directory on disk (there is no
   filesystem index to query), and
-* **category depth** walks the adjacency list in memory — the category table is
-  small and bounded by the panel's own 10-level limit, and this is the only
-  quantity SQLite cannot express without a recursive CTE per row.
+* **category depth** walks the adjacency list in memory. The panel normally
+  limits depth, but not the total number of categories.
 
 Everything else (users, documents, categories, downloads, per-category counts,
 top documents, the daily series) is one query per figure.
@@ -28,6 +27,7 @@ from broca_bot.repositories.downloads import DownloadPeriodCounts
 from broca_bot.repositories.models import Document
 from broca_bot.repositories.users import UserStats
 from broca_bot.services.admin_common import AdminService, human_size
+from broca_bot.utils.formatting import SQLITE_MAX_INT
 
 TOP_DOCUMENTS_LIMIT = 5
 
@@ -125,38 +125,33 @@ class AdminStatsService(AdminService):
             daily_downloads=daily,
         )
 
-    async def activity(
-        self, admin_id: int, *, page: int = 0, limit: int = 8
-    ) -> ActivityFeed:
+    async def activity(self, admin_id: int, *, page: int = 0, limit: int = 8) -> ActivityFeed:
         """One page of each activity stream, all covering the same window."""
         self._authorize(admin_id)
-        offset = max(0, page) * limit
-        registrations, downloads, actions, user_total, download_total, audit_total = (
-            await asyncio.gather(
-                asyncio.to_thread(
-                    self._repos.users.list_page, limit=limit, offset=offset
-                ),
-                asyncio.to_thread(
-                    self._repos.downloads.recent, limit=limit, offset=offset
-                ),
-                asyncio.to_thread(
-                    self._repos.admin_actions.list_page, limit=limit, offset=offset
-                ),
-                asyncio.to_thread(self._repos.users.count),
-                asyncio.to_thread(self._repos.downloads.count),
-                asyncio.to_thread(self._repos.admin_actions.count),
-            )
+        limit = max(1, limit)
+        page = max(0, min(page, SQLITE_MAX_INT // limit))
+        offset = page * limit
+        (
+            registrations,
+            downloads,
+            actions,
+            user_total,
+            download_total,
+            audit_total,
+        ) = await asyncio.gather(
+            asyncio.to_thread(self._repos.users.list_page, limit=limit, offset=offset),
+            asyncio.to_thread(self._repos.downloads.recent, limit=limit, offset=offset),
+            asyncio.to_thread(self._repos.admin_actions.list_page, limit=limit, offset=offset),
+            asyncio.to_thread(self._repos.users.count),
+            asyncio.to_thread(self._repos.downloads.count),
+            asyncio.to_thread(self._repos.admin_actions.count),
         )
         return ActivityFeed(
             registrations=ActivityStream(
                 items=registrations, total=user_total, page=page, limit=limit
             ),
-            downloads=ActivityStream(
-                items=downloads, total=download_total, page=page, limit=limit
-            ),
-            admin_actions=ActivityStream(
-                items=actions, total=audit_total, page=page, limit=limit
-            ),
+            downloads=ActivityStream(items=downloads, total=download_total, page=page, limit=limit),
+            admin_actions=ActivityStream(items=actions, total=audit_total, page=page, limit=limit),
         )
 
     async def documents_by_category(
@@ -186,7 +181,7 @@ class AdminStatsService(AdminService):
                     except OSError:
                         continue
         database_bytes = 0
-        database_path = self._settings.database_path
+        database_path = self.settings.database_path
         for candidate in (database_path, database_path.with_name(database_path.name + "-wal")):
             try:
                 if candidate.exists():

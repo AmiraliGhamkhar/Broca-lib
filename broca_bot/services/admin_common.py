@@ -7,9 +7,8 @@ Every admin service in this package follows the same rules:
   accept. Hidden buttons are never the security boundary.
 * **Repositories/services only.** Services orchestrate the existing
   repositories; no SQL and no permission logic is duplicated in handlers.
-* **Auditable.** Every mutation is written to the ``admin_actions`` table with a
-  stable action name, so the audit screen — and an operator querying SQLite —
-  see the same history.
+* **Auditable.** Mutations attempt a best-effort ``admin_actions`` write with a
+  stable action name. Audit failures are logged but do not roll back the change.
 * **Framework-free.** No Telegram imports: services are unit-testable without a
   network, and handlers stay thin.
 """
@@ -18,10 +17,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable
 
 from broca_bot.config import Settings
 from broca_bot.repositories import Repositories
+from broca_bot.utils.formatting import human_size as human_size
 
 _logger = logging.getLogger(__name__)
 
@@ -41,7 +40,7 @@ class AdminAuthorizationError(AdminError):
         super().__init__("not_authorized")
 
 
-def require_admin(settings: Settings, telegram_id: int | None) -> None:
+def require_admin(settings: Settings | None, telegram_id: int | None) -> None:
     """Raise :class:`AdminAuthorizationError` unless *telegram_id* is an admin.
 
     Used by the handler layer for early rejection and by the services for the
@@ -56,12 +55,14 @@ def require_admin(settings: Settings, telegram_id: int | None) -> None:
 class AdminService:
     """Base class wiring settings + repositories and centralizing the auth check."""
 
-    def __init__(self, repos: Repositories, settings: Settings) -> None:
+    def __init__(self, repos: Repositories, settings: Settings | None) -> None:
         self._repos = repos
         self._settings = settings  # may be ``None`` until bind_settings() (tests)
 
     @property
     def settings(self) -> Settings:
+        if self._settings is None:
+            raise AdminAuthorizationError()
         return self._settings
 
     @property
@@ -70,7 +71,8 @@ class AdminService:
 
     def _authorize(self, admin_id: int | None) -> int:
         require_admin(self._settings, admin_id)
-        return int(admin_id)  # type: ignore[arg-type]
+        assert admin_id is not None
+        return admin_id
 
     async def _audit(
         self,
@@ -93,15 +95,6 @@ class AdminService:
             _logger.exception("failed to record admin action %s", action)
 
 
-def human_size(size: int) -> str:
-    """Human-readable byte size used by several admin screens."""
-    if size >= 1024 * 1024:
-        return f"{size / (1024 * 1024):.1f} MB"
-    if size >= 1024:
-        return f"{size / 1024:.1f} KB"
-    return f"{size} B"
-
-
 def short(text: str | None, limit: int = 40) -> str:
     """Truncate an admin-entered label for a button."""
     if not text:
@@ -120,12 +113,3 @@ def strip_mentions(text: str) -> str:
     for token in text.split(" "):
         out.append("" if token.startswith("@") else token)
     return " ".join(out).strip()
-
-
-def clip(text: str, limit: int = 1000) -> str:
-    """Trim free text to a safe length for one parsed message."""
-    return text if len(text) <= limit else text[: limit - 1] + "…"
-
-
-def join_lines(lines: Iterable[str]) -> str:
-    return "\n".join(line for line in lines if line)

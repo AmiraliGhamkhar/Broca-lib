@@ -16,6 +16,7 @@ from tests.doubles import (
     FakeMembership,
     find_callback_handler,
     find_message_handler,
+    require_button_data,
 )
 
 
@@ -62,11 +63,11 @@ def write_file(settings, relative):
 
 
 def button_rows(buttons):
-    return [[(b.text, b.type.data) for b in row] for row in buttons]
+    return [[(b.text, require_button_data(b)) for b in row] for row in buttons]
 
 
 def all_data(buttons):
-    return {b.type.data for row in buttons for b in row}
+    return {require_button_data(b) for row in buttons for b in row}
 
 
 # --- /library command + home callback ---------------------------------------

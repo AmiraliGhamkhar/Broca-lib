@@ -175,4 +175,3 @@ class CategorySummary:
     doc_total: int  # documents directly in this category (active + inactive)
     doc_active: int
     children_total: int  # direct child categories (active + inactive)
-

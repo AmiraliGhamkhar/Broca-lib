@@ -9,8 +9,9 @@ from __future__ import annotations
 import functools
 import sqlite3
 from collections.abc import Callable
-from typing import TypeVar
+from typing import ParamSpec, TypeVar
 
+P = ParamSpec("P")
 T = TypeVar("T")
 
 
@@ -26,11 +27,19 @@ class DuplicateUserError(IntegrityViolationError):
     """A user with the given Telegram ID already exists."""
 
 
+class DuplicateDocumentError(IntegrityViolationError):
+    """An uploaded document with the same content already exists."""
+
+
 class CategoryValidationError(RepositoryError):
     """Invalid category hierarchy (missing parent, self-parent, or cycle)."""
 
 
-def wrap_db_errors(func: Callable[..., T]) -> Callable[..., T]:
+class DuplicateCategoryError(CategoryValidationError):
+    """An active sibling already has the same case-insensitive name."""
+
+
+def wrap_db_errors(func: Callable[P, T]) -> Callable[P, T]:
     """Decorator translating ``sqlite3`` errors into ``RepositoryError``.
 
     Domain errors raised inside the method (e.g. ``DuplicateUserError``) are not
@@ -38,7 +47,7 @@ def wrap_db_errors(func: Callable[..., T]) -> Callable[..., T]:
     """
 
     @functools.wraps(func)
-    def wrapper(*args, **kwargs):
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
         try:
             return func(*args, **kwargs)
         except sqlite3.IntegrityError as exc:

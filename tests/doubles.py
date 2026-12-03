@@ -5,11 +5,31 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from telethon import events
 from telethon.tl.types import PeerUser
 
 from broca_bot.services.membership import MembershipResult
+
+
+def button_data(button: object) -> bytes | None:
+    """Read callback payloads from both old and new Telethon button layouts."""
+    payload = getattr(button, "type", button)
+    data = getattr(payload, "data", None)
+    return data if isinstance(data, bytes) else None
+
+
+def require_button_data(button: object) -> bytes:
+    data = button_data(button)
+    assert data is not None, f"expected callback button, got {button!r}"
+    return data
+
+
+def button_url(button: object) -> str | None:
+    payload = getattr(button, "type", button)
+    url = getattr(payload, "url", None)
+    return url if isinstance(url, str) else None
 
 
 class FakeClient:
@@ -19,9 +39,10 @@ class FakeClient:
         self.handlers: list[tuple] = []
         self.calls: list[object] = []
         self.started = asyncio.Event()
+        self.receive_updates = False
         self.disconnect_called = False
         self.start_error: Exception | None = None
-        self.me = SimpleNamespace(id=111, username="broca_test_bot")
+        self.me = SimpleNamespace(id=123456789, username="broca_test_bot", bot=True)
         self.sent_files: list[dict] = []
         self.send_file_error: Exception | None = None
         self.download_content: bytes = b"%PDF-1.4 test content\n"
@@ -46,6 +67,9 @@ class FakeClient:
 
     async def get_me(self):
         return self.me
+
+    async def set_receive_updates(self, enabled: bool) -> None:
+        self.receive_updates = enabled
 
     async def disconnect(self) -> None:
         self.disconnect_called = True
@@ -96,24 +120,18 @@ class FakeEvent:
         message: object | None = None,
     ) -> None:
         self.sender_id = sender_id
-        self.sender = SimpleNamespace(
-            username=username, first_name=first_name, last_name=last_name
-        )
+        self.is_private = True
+        self.sender = SimpleNamespace(username=username, first_name=first_name, last_name=last_name)
         self.text = text
         self.message = message if message is not None else SimpleNamespace(document=None, file=None)
-        self.replies: list[tuple[str, object]] = []
-        self.reply_markups: list[object] = []
+        self.replies: list[tuple[str, Any]] = []
         self.parse_modes: list[object] = []
         self.answers: list[object] = []
-        self.edits: list[tuple[str, object]] = []
+        self.edits: list[tuple[str, Any]] = []
 
-    async def reply(
-        self, text: str, buttons=None, reply_markup=None, parse_mode=None
-    ) -> None:
+    async def reply(self, text: str, buttons=None, parse_mode=None) -> None:
         self.replies.append((text, buttons))
         self.parse_modes.append(parse_mode)
-        if reply_markup is not None:
-            self.reply_markups.append(reply_markup)
 
     async def answer(self, *args, **kwargs) -> None:
         self.answers.append((args, kwargs))
@@ -133,9 +151,9 @@ class FakeCallbackEvent(events.CallbackQuery.Event):
     def __init__(self, sender_id: int = 42, data: bytes = b"", chat_id: int | None = None) -> None:
         query = SimpleNamespace(user_id=sender_id, data=data)
         super().__init__(query, PeerUser(sender_id if chat_id is None else chat_id), 1)
-        self.replies: list[tuple[str, object]] = []
+        self.replies: list[tuple[str, Any]] = []
         self.answers: list[tuple] = []
-        self.edits: list[tuple[str, object]] = []
+        self.edits: list[tuple[str, Any]] = []
         self.parse_modes: list[object] = []
         self.edit_error: Exception | None = None
 

@@ -15,6 +15,7 @@ from enum import Enum
 
 from broca_bot.repositories.models import User, UserNote
 from broca_bot.services.admin_common import AdminError, AdminService
+from broca_bot.utils.formatting import parse_sqlite_id
 
 USER_PAGE_SIZE = 8
 RECENT_USER_LIMIT = 10
@@ -270,11 +271,7 @@ class AdminUserService(AdminService):
 
 
 def _as_telegram_id(query: str) -> int | None:
-    candidate = query.lstrip("+").strip()
-    if not candidate.isdigit():
-        return None
-    value = int(candidate)
-    return value if value > 0 else None
+    return parse_sqlite_id(query.lstrip("+").strip())
 
 
 def _username(user: User) -> str:

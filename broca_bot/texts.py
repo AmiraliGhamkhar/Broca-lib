@@ -1,5 +1,13 @@
 """All Persian user-facing strings, centralized (no literals in handlers)."""
 
+import re
+
+PRIVATE_CHAT_ONLY = "لطفاً از ربات در گفت‌وگوی خصوصی استفاده کنید."
+REPLY_KEYBOARD_HINT = "برای دسترسی سریع به کتابخانه از دکمهٔ زیر استفاده کنید."
+TELEGRAM_FLOOD_WAIT = "تلگرام موقتاً محدود کرده است؛ پس از {seconds} ثانیه دوباره تلاش کنید."
+
+_BARE_AMP_RE = re.compile(r"&(?!amp;|lt;|gt;|quot;)")
+
 # --- Onboarding screens -----------------------------------------------------
 
 JOIN_SCREEN = (
@@ -18,8 +26,7 @@ MEMBERSHIP_UNVERIFIABLE = (
 MEMBERSHIP_RETRY_HINT = "\n⏳ لطفاً پس از {seconds} ثانیه دوباره تلاش کنید."
 
 STUDENT_QUESTION = (
-    "آیا دانشجوی دانشگاه علوم پزشکی اصفهان هستید؟\n\n"
-    "پاسخ شما به‌صورت خوداظهاری ثبت می‌شود."
+    "آیا دانشجوی دانشگاه علوم پزشکی اصفهان هستید؟\n\nپاسخ شما به‌صورت خوداظهاری ثبت می‌شود."
 )
 STUDENT_YES_BUTTON = "بله، دانشجوی علوم پزشکی اصفهان هستم"
 STUDENT_NO_BUTTON = "خیر، دانشجوی علوم پزشکی اصفهان نیستم"
@@ -34,10 +41,7 @@ READY_PUBLIC = (
     "برای شروع، دکمهٔ «📚 ورود به کتابخانه» را بزنید."
 )
 
-BANNED = (
-    "⛔ دسترسی شما به کتابخانه بروکا مسدود شده است.\n"
-    "در صورت نیاز با مدیران تماس بگیرید."
-)
+BANNED = "⛔ دسترسی شما به کتابخانه بروکا مسدود شده است.\nدر صورت نیاز با مدیران تماس بگیرید."
 BANNED_REASON = "\nدلیل: {reason}"
 BANNED_AT = "\nتاریخ مسدودی: {date}"
 BANNED_ALERT = "⛔ دسترسی شما مسدود شده است."
@@ -155,8 +159,7 @@ CATEGORY_DEACTIVATE_CONFIRM = (
     "غیرفعال‌سازی انجام شود؟"
 )
 CATEGORY_DELETE_CONFIRM = (
-    "⚠️ حذف دائمی دسته‌بندی\n\n"
-    "دستهٔ «{label}» بدون فایل و زیردسته است. حذف دائمی انجام شود؟"
+    "⚠️ حذف دائمی دسته‌بندی\n\nدستهٔ «{label}» بدون فایل و زیردسته است. حذف دائمی انجام شود؟"
 )
 CATEGORY_DELETED = "🗑 دسته‌بندی «{name}» حذف شد."
 CATEGORY_DELETE_BLOCKED = (
@@ -222,8 +225,7 @@ UPLOAD_SEND_FILE = (
 )
 UPLOAD_ENTER_TITLE = "✏️ عنوان فایل را وارد کنید."
 UPLOAD_ENTER_DESCRIPTION = (
-    "📝 توضیحات فایل را وارد کنید (اختیاری).\n"
-    "برای رد کردن، دکمهٔ «رد کردن» را بزنید."
+    "📝 توضیحات فایل را وارد کنید (اختیاری).\nبرای رد کردن، دکمهٔ «رد کردن» را بزنید."
 )
 UPLOAD_SKIP_BUTTON = "⏭ رد کردن"
 UPLOAD_SELECT_MATERIAL = "🗂 نوع محتوا را انتخاب کنید."
@@ -280,6 +282,8 @@ UPLOAD_ERROR_MESSAGES = {
     "duplicate": "این فایل قبلاً در کتابخانه ذخیره شده است.",
     "invalid_category": "دسته‌بندی نامعتبر است.",
     "invalid_title": "عنوان نمی‌تواند خالی باشد.",
+    "title_too_long": "عنوان بیش از حد مجاز طولانی است (حداکثر ۲۰۰ حرف).",
+    "description_too_long": "توضیحات بیش از حد مجاز طولانی است (حداکثر ۱۰۰۰ حرف).",
     "invalid_material_type": "نوع محتوای نامعتبر است.",
     "invalid_access_level": "سطح دسترسی نامعتبر است.",
     "no_session": "نشست افزودن فایل معتبر نیست. لطفاً دوباره از «افزودن فایل» شروع کنید.",
@@ -329,10 +333,7 @@ USER_SEARCH_BUTTON = "🔎 جستجوی کاربر"
 USER_RECENT_BUTTON = "🕒 کاربران اخیر"
 USER_BANNED_BUTTON = "🚫 کاربران مسدود"
 USER_STUDENTS_BUTTON = "🎓 دانشجویان"
-USER_SEARCH_PROMPT = (
-    "🔎 شناسهٔ عددی تلگرام یا نام کاربری را بفرستید.\n"
-    "نمونه: 6094930586 یا @ali"
-)
+USER_SEARCH_PROMPT = "🔎 شناسهٔ عددی تلگرام یا نام کاربری را بفرستید.\nنمونه: 6094930586 یا @ali"
 USER_NOT_FOUND = "کاربری با این شناسه یا نام کاربری یافت نشد."
 USER_PAGE_HEADER = "👥 کاربران — {filter}\nصفحهٔ {page}/{total_pages} ({total} کاربر)"
 USER_PAGE_EMPTY = "کاربری در این بخش وجود ندارد."
@@ -368,18 +369,14 @@ USER_OVERRIDE_YES = "🎓 دانشجو"
 USER_OVERRIDE_NO = "🚫 غیردانشجو"
 USER_OVERRIDE_RESET = "❔ بازنشانی به «اعلام نشده»"
 USER_OVERRIDE_SAVED = "✅ وضعیت دانشجویی «{name}» به‌روزرسانی شد."
-USER_BAN_PROMPT = (
-    "🚫 مسدودسازی «{name}»\n"
-    "برای ثبت، دلیل مسدودی را بفرستید یا «بدون دلیل» را بزنید."
-)
+USER_BAN_PROMPT = "🚫 مسدودسازی «{name}»\nبرای ثبت، دلیل مسدودی را بفرستید یا «بدون دلیل» را بزنید."
 USER_BAN_NO_REASON_BUTTON = "بدون دلیل"
 USER_BAN_CONFIRM = "🚫 کاربر «{name}» مسدود شود؟"
 USER_BAN_DONE = "🚫 کاربر «{name}» مسدود شد."
 USER_UNBAN_CONFIRM = "✅ مسدودی کاربر «{name}» برداشته شود؟"
 USER_UNBAN_DONE = "✅ مسدودی کاربر «{name}» برداشته شد."
 USER_NOTE_PROMPT = (
-    "📝 یادداشت جدید برای «{name}» را بفرستید (حداکثر ۵۰۰ حرف).\n"
-    "برای حذف یادداشت، «-» بفرستید."
+    "📝 یادداشت جدید برای «{name}» را بفرستید (حداکثر ۵۰۰ حرف).\nبرای حذف یادداشت، «-» بفرستید."
 )
 USER_NOTE_SAVED = "✅ یادداشت کاربر ذخیره شد."
 USER_NOTE_CLEARED = "🗑 یادداشت کاربر حذف شد."
@@ -404,12 +401,10 @@ STATS_SECTION_DOCUMENTS = (
     "  • حجم کل: {size}"
 )
 STATS_SECTION_CATEGORIES = (
-    "🗂 دسته‌بندی‌ها: {total} (فعال: {active}، غیرفعال: {inactive})\n"
-    "  • بیشترین عمق: {depth} سطح"
+    "🗂 دسته‌بندی‌ها: {total} (فعال: {active}، غیرفعال: {inactive})\n  • بیشترین عمق: {depth} سطح"
 )
 STATS_SECTION_DOWNLOADS = (
-    "⬇️ دانلودها: {total}\n"
-    "  • ۲۴ ساعت: {day} / ۷ روز: {week} / ۳۰ روز: {month}"
+    "⬇️ دانلودها: {total}\n  • ۲۴ ساعت: {day} / ۷ روز: {week} / ۳۰ روز: {month}"
 )
 STATS_SECTION_BY_CATEGORY = "🗂 فایل‌های فعال به تفکیک دسته ({total} فایل):\n\n{items}"
 STATS_BY_CATEGORY_ITEM = "  • {name}: {count}"
@@ -478,12 +473,10 @@ ADMIN_ERROR_MESSAGES = {
     # Rendered with live counts by the handler; this fallback is used only when
     # no counts are available.
     "cat_not_empty_documents": (
-        "⛔ حذف این دسته‌بندی ممکن نیست؛ فایل یا زیردسته دارد. "
-        "از «غیرفعال‌سازی» استفاده کنید."
+        "⛔ حذف این دسته‌بندی ممکن نیست؛ فایل یا زیردسته دارد. از «غیرفعال‌سازی» استفاده کنید."
     ),
     "cat_not_empty_children": (
-        "⛔ حذف این دسته‌بندی ممکن نیست؛ فایل یا زیردسته دارد. "
-        "از «غیرفعال‌سازی» استفاده کنید."
+        "⛔ حذف این دسته‌بندی ممکن نیست؛ فایل یا زیردسته دارد. از «غیرفعال‌سازی» استفاده کنید."
     ),
     "cat_conflict": "ذخیرهٔ دسته‌بندی ممکن نشد؛ دوباره تلاش کنید.",
     "cat_parent_inactive": "ابتدا دستهٔ والد را فعال کنید.",
@@ -520,6 +513,7 @@ def _plain_text(text: str) -> str:
         return text
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
+
 USER_SEARCH_RESULTS = "🔎 نتایج جستجو برای «{query}» — صفحهٔ {page}/{total_pages} ({total} کاربر)"
 USER_SEARCH_EMPTY = "کاربری با «{query}» یافت نشد."
 USER_SEARCH_AGAIN_BUTTON = "🔎 جستجوی دیگر"
@@ -535,25 +529,12 @@ USER_FILTER_LABELS = {
 def escaped(text: str) -> str:
     """Idempotent HTML escaping for outbound messages.
 
-    Calling this twice must not double-escape: ``&`` is handled last so an
-    already escaped ``&lt;`` is left byte-for-byte alone. This makes it safe for
-    the single send path to escape every message, whether or not a caller
-    already escaped its own interpolated values.
+    Calling this twice must not double-escape: bare ``&`` (not starting an
+    existing ``&amp;``, ``&lt;``, ``&gt;`` or ``&quot;`` entity) is escaped
+    without sentinel placeholders, followed by ``<`` and ``>``. This makes it
+    safe for the single send path to escape every message, whether or not a
+    caller already escaped its own interpolated values.
     """
     if not text:
         return text
-    # Protect existing entities, then escape the bare characters.
-    sentinel = "\x00AMP\x00"
-    protected = (
-        text.replace("&amp;", sentinel)
-        .replace("&lt;", sentinel + "lt;")
-        .replace("&gt;", sentinel + "gt;")
-    )
-    protected = (
-        protected.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    )
-    return (
-        protected.replace(sentinel + "lt;", "&lt;")
-        .replace(sentinel + "gt;", "&gt;")
-        .replace(sentinel, "&amp;")
-    )
+    return _BARE_AMP_RE.sub("&amp;", text).replace("<", "&lt;").replace(">", "&gt;")

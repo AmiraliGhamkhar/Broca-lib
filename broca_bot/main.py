@@ -1,4 +1,4 @@
-"""Application entrypoint: startup, signal handling, graceful shutdown."""
+"""Application entrypoint: startup, operator backups, and graceful shutdown."""
 
 from __future__ import annotations
 
@@ -8,6 +8,9 @@ import logging
 import signal
 import sqlite3
 import sys
+from contextlib import suppress
+
+from telethon.errors import RPCError
 
 from broca_bot import __version__
 from broca_bot.config import ConfigError, Settings, load_settings
@@ -16,10 +19,21 @@ from broca_bot.handlers import register_handlers
 from broca_bot.logging_config import setup_logging
 from broca_bot.repositories import Repositories, create_repositories
 from broca_bot.repositories.database import Database
-from broca_bot.utils.paths import ensure_data_dirs
+from broca_bot.services.backup import DEFAULT_BACKUP_RETENTION, create_backup
+from broca_bot.utils.paths import cleanup_temporary_dir, ensure_data_dirs
 from broca_bot.utils.single_instance import AlreadyRunningError, SingleInstanceLock
 
 logger = logging.getLogger(__name__)
+
+
+def _positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+        if parsed < 1:
+            raise ValueError
+        return parsed
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive integer") from exc
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -27,10 +41,22 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         prog="broca-bot",
         description="Broca Library Telegram bot (کتابخانه بروکا)",
     )
-    parser.add_argument(
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument(
         "--check",
         action="store_true",
         help="validate configuration and prepare data directories, then exit without connecting",
+    )
+    action.add_argument(
+        "--backup",
+        action="store_true",
+        help="create a verified online SQLite backup without connecting to Telegram",
+    )
+    parser.add_argument(
+        "--backup-retain",
+        type=_positive_int,
+        default=DEFAULT_BACKUP_RETENTION,
+        help=f"number of local database snapshots to keep (default: {DEFAULT_BACKUP_RETENTION})",
     )
     parser.add_argument("--version", action="version", version=f"Broca Library {__version__}")
     return parser.parse_args(argv)
@@ -40,19 +66,33 @@ async def _run(
     settings: Settings,
     repos: Repositories | None = None,
     stop_event: asyncio.Event | None = None,
+    *,
+    database: Database | None = None,
 ) -> int:
     if repos is None:
         database = Database(settings.database_path)
         database.initialize()
         repos = create_repositories(database)
     loop = asyncio.get_running_loop()
-    client = build_client(settings)
     stop = stop_event if stop_event is not None else asyncio.Event()
     installed = _install_signal_handlers(stop)
+    client = None
+    stop_task: asyncio.Task[bool] | None = None
+    disconnected: asyncio.Future | None = None
     try:
+        client = build_client(settings)
+        # The client starts with updates disabled. Do not register any handlers
+        # against a reused session until the account matches the configured bot.
         await start_bot(client, settings)
         me = await client.get_me()
+        expected_id = int(settings.bot_token.partition(":")[0])
+        if me is None or not me.bot or me.id != expected_id:
+            raise StartupError(
+                "The stored Telegram session belongs to a different account or bot. "
+                "Move the old session aside and authenticate again."
+            )
         register_handlers(client, settings, repos)
+        await client.set_receive_updates(True)
         logger.info(
             "bot started",
             extra={
@@ -64,22 +104,38 @@ async def _run(
         )
         disconnected = asyncio.ensure_future(client.disconnected)
         stop_task = asyncio.create_task(stop.wait())
-        done, _pending = await asyncio.wait(
-            {disconnected, stop_task}, return_when=asyncio.FIRST_COMPLETED
-        )
-        stop_task.cancel()
+        await asyncio.wait({disconnected, stop_task}, return_when=asyncio.FIRST_COMPLETED)
         if stop.is_set():
             logger.info("shutdown signal received; stopping gracefully")
             return 0
         logger.warning("Telegram connection lost; exiting so the supervisor can restart")
         return 1
-    except StartupError as exc:
-        logger.error("startup failed: %s", exc)
+    except (StartupError, RPCError, OSError, sqlite3.Error) as exc:
+        logger.error("startup or Telegram connection failed: %s", exc)
         return 1
     finally:
+        if stop_task is not None:
+            stop_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await stop_task
         for sig in installed:
             loop.remove_signal_handler(sig)
-        await client.disconnect()
+        if client is not None:
+            try:
+                await client.disconnect()
+            except (RPCError, OSError, sqlite3.Error):
+                logger.exception("Telegram disconnect failed")
+        if disconnected is not None and not disconnected.done():
+            disconnected.cancel()
+            with suppress(asyncio.CancelledError):
+                await disconnected
+        if database is not None:
+            try:
+                busy, _, _ = await asyncio.to_thread(database.checkpoint)
+                if busy:
+                    logger.warning("WAL checkpoint was busy; SQLite will recover it on restart")
+            except (OSError, sqlite3.Error):
+                logger.exception("WAL checkpoint failed; SQLite will recover it on restart")
         logger.info("bot stopped")
 
 
@@ -90,7 +146,6 @@ def _install_signal_handlers(stop: asyncio.Event) -> list[signal.Signals]:
         try:
             loop.add_signal_handler(sig, stop.set)
         except (NotImplementedError, RuntimeError):
-            # Platforms without loop signal support fall back to KeyboardInterrupt.
             continue
         installed.append(sig)
     return installed
@@ -106,11 +161,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         ensure_data_dirs(settings)
+        setup_logging(settings, log_to_file=not (args.check or args.backup))
     except OSError as exc:
         print(f"Cannot prepare data directory {settings.data_dir}: {exc}", file=sys.stderr)
         return 2
 
-    setup_logging(settings)
     logger.info(
         "configuration loaded",
         extra={
@@ -122,8 +177,17 @@ def main(argv: list[str] | None = None) -> int:
         },
     )
 
+    database = Database(settings.database_path)
+    if args.backup:
+        try:
+            destination = create_backup(database, settings.backups_dir, retain=args.backup_retain)
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            logger.error("database backup failed: %s", exc)
+            return 2
+        print(f"Database backup created: {destination}")
+        return 0
+
     try:
-        database = Database(settings.database_path)
         database.initialize()
     except (OSError, sqlite3.Error) as exc:
         logger.error("database initialization failed: %s", exc)
@@ -149,9 +213,15 @@ def main(argv: list[str] | None = None) -> int:
     repos = create_repositories(database)
     try:
         with SingleInstanceLock(settings.lock_path):
-            return asyncio.run(_run(settings, repos))
+            removed = cleanup_temporary_dir(settings.temporary_dir)
+            if removed:
+                logger.info("removed %s abandoned temporary upload(s)", removed)
+            return asyncio.run(_run(settings, repos, database=database))
     except AlreadyRunningError as exc:
         logger.error("%s", exc)
+        return 2
+    except OSError as exc:
+        logger.error("instance lock or startup failed: %s", exc)
         return 2
     except KeyboardInterrupt:
         return 0

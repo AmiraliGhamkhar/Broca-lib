@@ -1,14 +1,9 @@
 """Ban enforcement at the transport layer, for both messages and callbacks.
 
-Phase 7 requires a ban to block *library access*, *document delivery*, and
-*protected callback operations*. The onboarding gate already does that for full
-flows, but two kinds of interaction never reach it:
-
-* intermediate library navigation (fast stored-status path), and
-* a callback whose answer is sent before the gate runs.
-
-:func:`guard` wraps an ordinary-user handler so the moderation check happens
-**first**, on either transport, before a single line of feature code runs:
+A ban must block library access, delivery and protected callbacks. The
+onboarding service also checks bans, but some interactions such as ``/help``
+do not use it. :func:`guard` wraps an ordinary-user handler so the moderation
+check happens first, on either transport, before feature code runs:
 
 * **Callback** — the press is acknowledged with a rejection alert (Telegram
   spins forever otherwise) and the ban screen is sent as an edit.
@@ -47,6 +42,11 @@ def ban_text(notice: BanNotice) -> str:
     return text
 
 
+def is_private_event(event) -> bool:
+    """Fail closed unless Telegram identifies the event as a private chat."""
+    return getattr(event, "is_private", False) is True
+
+
 async def send_ban_notice(event, notice: BanNotice) -> None:
     """Deliver the ban screen on either transport (never raises to the caller)."""
     text = ban_text(notice)
@@ -71,6 +71,12 @@ def guard(
     label = name or getattr(handler, "__name__", "handler")
 
     async def guarded(event, *args, **kwargs):
+        if not is_private_event(event):
+            if isinstance(event, events.CallbackQuery.Event):
+                await answer(event, texts.PRIVATE_CHAT_ONLY, alert=True)
+            else:
+                await send_text(event, texts.PRIVATE_CHAT_ONLY)
+            return
         sender_id = getattr(event, "sender_id", None)
         if not settings.is_admin(sender_id):
             notice = await moderation.blocked(sender_id)

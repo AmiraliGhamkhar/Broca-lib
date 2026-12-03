@@ -82,7 +82,9 @@ def category_menu_keyboard() -> list[list[Button]]:
     ]
 
 
-def category_list_keyboard(nodes: list[CategoryNodeView]) -> list[list[Button]]:
+def category_list_keyboard(
+    nodes: list[CategoryNodeView], page: int = 0, total_pages: int = 1
+) -> list[list[Button]]:
     rows: list[list[Button]] = []
     for node in nodes:
         marker = "🟢" if node.category.is_active else "🚫"
@@ -96,6 +98,7 @@ def category_list_keyboard(nodes: list[CategoryNodeView]) -> list[list[Button]]:
                 )
             ]
         )
+    _append(rows, _pagination(page, total_pages, lambda p: cb("catlist", p)))
     rows.append([Button.inline(texts.CATEGORY_CREATE_BUTTON, cb("catnew"))])
     rows.append([Button.inline(texts.BACK_BUTTON, cb("categories"))])
     return rows
@@ -105,10 +108,7 @@ def category_create_parent_keyboard(
     options: list[tuple[int, str, int]], page: int, total_pages: int
 ) -> list[list[Button]]:
     rows = [[Button.inline(texts.CATEGORY_ADD_ROOT_BUTTON, cb("catnew", "root"))]]
-    rows += [
-        [Button.inline(_short_label(label), cb("catnew", cid))]
-        for cid, label, _d in options
-    ]
+    rows += [[Button.inline(_short_label(label), cb("catnew", cid))] for cid, label, _d in options]
     _append(rows, _pagination(page, total_pages, lambda p: cb("catnewpg", p)))
     rows.append([Button.inline(texts.ADMIN_CANCEL_BUTTON, cb("categories"))])
     return rows
@@ -131,13 +131,9 @@ def category_detail_keyboard(detail) -> list[list[Button]]:
         [Button.inline(texts.CATEGORY_ADD_CHILD_BUTTON, cb("catnew", doc_id))],
     ]
     if category.is_active:
-        rows.append(
-            [Button.inline(texts.DEACTIVATE_BUTTON, cb("catoff", doc_id))]
-        )
+        rows.append([Button.inline(texts.DEACTIVATE_BUTTON, cb("catoff", doc_id))])
     else:
-        rows.append(
-            [Button.inline(texts.ACTIVATE_BUTTON, cb("catoff", doc_id))]
-        )
+        rows.append([Button.inline(texts.ACTIVATE_BUTTON, cb("catoff", doc_id))])
     rows.append([Button.inline(texts.CATEGORY_DELETE_BUTTON, cb("catdel", doc_id))])
     rows.append(
         [
@@ -191,7 +187,12 @@ def document_filter_keyboard(current: str, page: int) -> list[Button]:
 
 
 def document_list_keyboard(
-    documents: list[Document], page: int, total_pages: int, filter_value: str
+    documents: list[Document],
+    page: int,
+    total_pages: int,
+    filter_value: str,
+    *,
+    search: bool = False,
 ) -> list[list[Button]]:
     rows: list[list[Button]] = []
     for document in documents:
@@ -200,17 +201,16 @@ def document_list_keyboard(
             [
                 Button.inline(
                     f"{marker} {_short_label(document.title)}",
-                    cb("doc", document.id, filter_value),
+                    cb("doc", document.id, "search" if search else filter_value),
                 )
             ]
         )
-    _append(
-        rows,
-        _pagination(page, total_pages, lambda p: cb("list", filter_value, p)),
-    )
-    filter_row = document_filter_keyboard(filter_value, page)
-    if filter_row:
-        rows.append(filter_row)
+    page_cb = (lambda p: cb("dsearchp", p)) if search else (lambda p: cb("list", filter_value, p))
+    _append(rows, _pagination(page, total_pages, page_cb))
+    if not search:
+        filter_row = document_filter_keyboard(filter_value, page)
+        if filter_row:
+            rows.append(filter_row)
     rows.append(
         [
             Button.inline(texts.BACK_BUTTON, cb("documents")),
@@ -220,7 +220,9 @@ def document_list_keyboard(
     return rows
 
 
-def document_detail_keyboard(document: Document, filter_value: str = "all") -> list[list[Button]]:
+def document_detail_keyboard(
+    document: Document, filter_value: str = "all", *, search_page: int = 0
+) -> list[list[Button]]:
     doc_id = document.id
     toggle_label = texts.DEACTIVATE_BUTTON if document.is_active else texts.ACTIVATE_BUTTON
     toggle_action = "toggle" if document.is_active else "restore"
@@ -237,7 +239,12 @@ def document_detail_keyboard(document: Document, filter_value: str = "all") -> l
         [Button.inline(toggle_label, cb(toggle_action, doc_id))],
         [Button.inline(texts.DELETE_BUTTON, cb("del", doc_id))],
         [
-            Button.inline(texts.BACK_BUTTON, cb("list", filter_value, 0)),
+            Button.inline(
+                texts.BACK_BUTTON,
+                cb("dsearchp", search_page)
+                if filter_value == "search"
+                else cb("list", filter_value, 0),
+            ),
             Button.inline(texts.ADMIN_DOCUMENTS_BUTTON, cb("documents")),
         ],
     ]
@@ -251,9 +258,7 @@ def delete_confirm_keyboard(document_id: int) -> list[list[Button]]:
     ]
 
 
-def review_keyboard(
-    documents: list[Document], page: int, total_pages: int
-) -> list[list[Button]]:
+def review_keyboard(documents: list[Document], page: int, total_pages: int) -> list[list[Button]]:
     rows = [
         [Button.inline(f"♻️ {_short_label(document.title)}", cb("doc", document.id, "inactive"))]
         for document in documents
@@ -266,7 +271,7 @@ def review_keyboard(
 def upload_category_keyboard(
     options: list[CategoryOption], page: int, total_pages: int
 ) -> list[list[Button]]:
-    rows = [[Button.inline(opt.label, cb("upcat", opt.id))] for opt in options]
+    rows = [[Button.inline(_short_label(opt.label), cb("upcat", opt.id))] for opt in options]
     _append(rows, _pagination(page, total_pages, lambda p: cb("addpg", p)))
     rows.append([Button.inline(texts.ADMIN_CANCEL_BUTTON, cb("cancel"))])
     return rows
@@ -275,16 +280,17 @@ def upload_category_keyboard(
 def edit_category_keyboard(
     document_id: int, options: list[CategoryOption], page: int, total_pages: int
 ) -> list[list[Button]]:
-    rows = [[Button.inline(opt.label, cb("edcat", document_id, opt.id))] for opt in options]
+    rows = [
+        [Button.inline(_short_label(opt.label), cb("edcat", document_id, opt.id))]
+        for opt in options
+    ]
     _append(rows, _pagination(page, total_pages, lambda p: cb("ecatpg", document_id, p)))
     rows.append([Button.inline(texts.BACK_BUTTON, cb("doc", document_id, "all"))])
     return rows
 
 
 def upload_material_keyboard() -> list[list[Button]]:
-    rows = [
-        [Button.inline(texts.MATERIAL_TYPE_LABELS[m], cb("upmat", m))] for m in MATERIAL_TYPES
-    ]
+    rows = [[Button.inline(texts.MATERIAL_TYPE_LABELS[m], cb("upmat", m))] for m in MATERIAL_TYPES]
     rows.append([Button.inline(texts.ADMIN_CANCEL_BUTTON, cb("cancel"))])
     return rows
 
@@ -299,9 +305,7 @@ def edit_material_keyboard(document_id: int) -> list[list[Button]]:
 
 
 def upload_access_keyboard() -> list[list[Button]]:
-    rows = [
-        [Button.inline(texts.ACCESS_LEVEL_LABELS[a], cb("upacc", a))] for a in ACCESS_LEVELS
-    ]
+    rows = [[Button.inline(texts.ACCESS_LEVEL_LABELS[a], cb("upacc", a))] for a in ACCESS_LEVELS]
     rows.append([Button.inline(texts.ADMIN_CANCEL_BUTTON, cb("cancel"))])
     return rows
 
@@ -480,4 +484,3 @@ def audit_keyboard(page: int, total_pages: int) -> list[list[Button]]:
     _append(rows, _pagination(page, total_pages, lambda p: cb("audit", p)))
     rows.append([Button.inline(texts.ADMIN_BACK_TO_PANEL, cb("panel"))])
     return rows
-

@@ -50,8 +50,11 @@ def _left():
 
 def _banned(left: bool):
     return ChannelParticipantBanned(
-        peer=_PEER, kicked_by=1, date=None,
-        banned_rights=ChatBannedRights(until_date=None), left=left,
+        peer=_PEER,
+        kicked_by=1,
+        date=None,
+        banned_rights=ChatBannedRights(until_date=None),
+        left=left,
     )
 
 

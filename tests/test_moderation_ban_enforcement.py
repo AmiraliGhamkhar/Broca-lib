@@ -317,4 +317,4 @@ async def test_moderation_check_exposes_the_user_row(repos):
     user = repos.users.create(31338)
     check = await service.check(31338)
     assert check.allowed is True
-    assert check.user.id == user.id
+    assert check.user is not None and check.user.id == user.id

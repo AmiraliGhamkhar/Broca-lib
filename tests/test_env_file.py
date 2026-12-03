@@ -20,7 +20,7 @@ def test_parse_export_prefix():
 
 
 def test_parse_quotes():
-    text = 'A="hello world"\nB=\'single\'\n'
+    text = "A=\"hello world\"\nB='single'\n"
     assert parse_env_file(text) == {"A": "hello world", "B": "single"}
 
 

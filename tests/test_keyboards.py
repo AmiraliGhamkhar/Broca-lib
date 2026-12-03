@@ -9,31 +9,32 @@ from broca_bot.keyboards.user import (
     ready_keyboard,
     student_question_keyboard,
 )
+from tests.doubles import button_url, require_button_data
 
 
 def test_join_keyboard():
     keyboard = join_keyboard("https://t.me/BrocaMed")
-    assert keyboard[0][0].type.url == "https://t.me/BrocaMed"
-    assert keyboard[1][0].type.data == texts.MEMBERSHIP_CALLBACK_DATA
+    assert button_url(keyboard[0][0]) == "https://t.me/BrocaMed"
+    assert require_button_data(keyboard[1][0]) == texts.MEMBERSHIP_CALLBACK_DATA
 
 
 def test_student_question_keyboard():
     keyboard = student_question_keyboard()
-    assert keyboard[0][0].type.data == texts.STUDENT_YES_CALLBACK_DATA
-    assert keyboard[1][0].type.data == texts.STUDENT_NO_CALLBACK_DATA
+    assert require_button_data(keyboard[0][0]) == texts.STUDENT_YES_CALLBACK_DATA
+    assert require_button_data(keyboard[1][0]) == texts.STUDENT_NO_CALLBACK_DATA
     assert keyboard[0][0].text == texts.STUDENT_YES_BUTTON
     assert keyboard[1][0].text == texts.STUDENT_NO_BUTTON
 
 
 def test_access_button_keyboard():
-    assert access_button_keyboard()[0][0].type.data == texts.MEMBERSHIP_CALLBACK_DATA
+    assert require_button_data(access_button_keyboard()[0][0]) == texts.MEMBERSHIP_CALLBACK_DATA
 
 
 def test_ready_keyboard():
     """Ready offers exactly one next step — the library — with no duplicate menu."""
     keyboard = ready_keyboard()
     assert len(keyboard) == 1
-    assert keyboard[0][0].type.data == texts.LIBRARY_CALLBACK_DATA
+    assert require_button_data(keyboard[0][0]) == texts.LIBRARY_CALLBACK_DATA
 
 
 # --- Phase 8: one consistent button vocabulary ------------------------------
@@ -79,7 +80,11 @@ def test_navigation_buttons_are_used_consistently():
         total_pages = 1
         parent_id = None
 
-    labels = [b.text for row in kbd.home_keyboard(View()) for b in row]
+    from typing import cast
+
+    from broca_bot.services.library import LibraryView
+
+    labels = [b.text for row in kbd.home_keyboard(cast(LibraryView, View())) for b in row]
     assert t.PREV_BUTTON in labels and t.NEXT_BUTTON in labels
 
 
@@ -105,6 +110,7 @@ def test_screen_texts_name_the_button_they_refer_to():
         for name in dir(t)
         if name.endswith("_BUTTON") and isinstance(getattr(t, name), str)
     }
+
     def bare(label: str) -> str:
         """Strip a leading emoji/pictograph so «رد کردن» matches «⏭ رد کردن»."""
         parts = label.split(" ", 1)

@@ -1,10 +1,9 @@
 # Broca Library — Technical Implementation Plan
 
-Phased delivery. **Phases 0–6 are complete** (plan; foundation + bot skeleton;
-SQLite data layer; user onboarding + membership + student status; library
-browsing & document delivery; admin document upload & file management; the
-complete Telegram admin panel). Each phase is implemented, tested, and reported
-independently.
+Phases 0–8 cover the bot, SQLite data layer, onboarding, library and admin
+panel. Phase 9 adds the engineering/security audit and fixes documented in
+[docs/AUDIT.md](AUDIT.md). The automated tests run offline; live deployment and
+Telegram checks are still required.
 
 > **Revision after Phase 1:** per the Phase 1 request, the package is named
 > `broca_bot`, environment variables use the exact names specified
@@ -21,7 +20,7 @@ independently.
 | Telegram framework | Telethon (async, bot-token login) |
 | Database | SQLite via stdlib `sqlite3` (WAL) — Phase 2 |
 | Required channel | `@BrocaMed` — https://t.me/BrocaMed |
-| Admin IDs (initial values) | `6094930586`, `163670493` — loaded through `ADMIN_IDS` |
+| Admin IDs | Explicit `ADMIN_IDS` environment setting; no default accounts |
 | Python | 3.11+ |
 | Hosting | Altare persistent Linux sandbox (Ubuntu 24.04 recommended) |
 | App timezone | `Asia/Tehran` |
@@ -36,32 +35,33 @@ identity verification.
 
 ## 3. Architecture
 
-Strict inward dependency direction:
+The primary dependency flow is:
 
 ```
 Telegram (Telethon events)
-  → handlers        I/O only: parse updates, render Persian texts/keyboards
-  → services        business rules (membership now; access/library/admin later)
-  → repositories    parameterized SQL (Phase 2)
-  → sqlite3/storage persistent DB + files outside the Git checkout
+  → handlers        transport checks, parse updates, render texts/keyboards
+  → services        membership, library, admin and storage rules
+  → repositories    SQLite access with bound values
+  → sqlite3/files   persistent data outside the Git checkout
 ```
 
 Delivered decisions (SOLID applied pragmatically):
 
-- **SRP** — handlers contain no business rules; the membership service contains
-  no Telegram I/O beyond a narrow injected `RequestInvoker` protocol, so it is
-  unit-testable without a network.
+- **SRP** — handlers manage transport checks and presentation while services
+  centralize most business rules. Membership uses a narrow injected
+  `RequestInvoker` protocol, so its decisions are testable without a network.
 - **DIP/ISP** — the membership service depends on a small callable protocol, not
   the full Telethon client; `_run` accepts an injected stop event for tests.
 - **OCP** — handlers self-register via `register(client, settings)`; new
   handlers/commands extend rather than rewrite existing code.
-- All Persian strings live in `broca_bot/texts.py`; no literals in handlers.
+- Persian copy is centralized primarily in `broca_bot/texts.py`.
 - Admin authorization reads `ADMIN_IDS` through `Settings.is_admin` — no IDs are
   hard-coded in handlers.
 - Structured logging: stdlib `logging`, JSON-lines formatter, rotating file +
   stdout, timestamps in `APP_TIMEZONE`. No external logging dependency.
-- SQLite (Phase 2) will be synchronous and called directly from async handlers;
-  if load demands it, wrap with `asyncio.to_thread` at the repository boundary.
+- SQLite repositories are synchronous; async services usually offload database
+  work with `asyncio.to_thread`. Some local filesystem and filtering work remains
+  synchronous; see the audit's scaling notes.
 
 ## 4. Configuration and secrets (environment variables only)
 
@@ -70,17 +70,20 @@ Delivered decisions (SOLID applied pragmatically):
 | `BOT_TOKEN` | yes | — | Bot token from @BotFather |
 | `API_ID` | yes | — | Telegram API id |
 | `API_HASH` | yes | — | Telegram API hash |
-| `ADMIN_IDS` | no | `6094930586,163670493` | Comma-separated admin Telegram IDs |
+| `ADMIN_IDS` | yes | — | Comma-separated admin Telegram IDs |
 | `BROCA_CHANNEL_USERNAME` | no | `@BrocaMed` | Required channel username |
 | `BROCA_DATA_DIR` | no | `~/broca-data` | Persistent root; must be outside the checkout |
 | `APP_TIMEZONE` | no | `Asia/Tehran` | IANA timezone for log timestamps |
 | `LOG_LEVEL` | no | `INFO` | Logging level |
+| `BROCA_MAX_UPLOAD_MB` | no | `50` | Upload limit, 1–2000 MB |
 
 - Frozen `Settings` dataclass in `broca_bot/config.py`, validated at startup with
   one aggregated, human-readable `ConfigError`.
 - A stdlib-only `.env` loader supports local development; real environment
   variables always win. No dotenv dependency.
-- Secrets never enter the repository, logs, or test fixtures.
+- Do not commit real secrets; the example and tests use placeholders. Token and
+  API hash are omitted from `Settings` representations. Protect `.env`, logs,
+  session files, and backups with appropriate host access controls.
 
 ## 5. Persistent data layout (outside the Git checkout)
 
@@ -95,16 +98,18 @@ $BROCA_DATA_DIR/                  # default ~/broca-data; production: /var/lib/b
 └── bot.lock                      # single-instance flock
 ```
 
-- Startup refuses a `BROCA_DATA_DIR` that resolves inside the repository.
+- When a Git checkout is detected, startup refuses a `BROCA_DATA_DIR` that
+  resolves inside it.
 - A `flock`-based lock prevents multiple simultaneous bot processes/clients.
-- Document files (later phases) get generated safe names; original filename is
-  metadata; no user input reaches a path, so traversal is impossible.
+- Document files receive generated safe names; the original filename is display
+  metadata. The resolver rejects absolute, escaping and missing paths.
 
 ## 6. Database schema (Phases 2, 5, 6 & 7 — delivered)
 
 Implemented in `broca_bot/repositories/` (stdlib `sqlite3`, no ORM). Idempotent
 DDL in `schema.py`, versioned with `PRAGMA user_version` (currently **4**); foreign
-keys ON, WAL journal, `busy_timeout`; all SQL parameterized. Additive migrations
+keys ON, WAL journal, `busy_timeout`; SQL values are bound parameters. Dynamic
+column names and time-window expressions come from code-owned constants. Migrations
 run in `Database.initialize` (v2 adds `documents.content_hash`; v3 adds
 `user_notes` and audit/listing indexes; v4 adds the activity/aggregation
 indexes for Phase 7). Seven tables:
@@ -168,8 +173,8 @@ only; `services/storage.py` (`DocumentStorage`) safely resolves stored files;
   status) via `OnboardingService.recheck`, then checks `is_active` and
   `access_level`. Forged callback data / document IDs, inactive files, banned /
   non-member / unverifiable users, and post-downgrade access are all rejected.
-  Intermediate category browsing uses fast stored-status checks for responsiveness,
-  but **delivery always re-validates everything**.
+  Library entry, category navigation and delivery all recheck live membership,
+  bans and status; delivery also validates the category chain and file state.
 - **Delivery**: Telethon `send_file` from the persistent `documents/` directory
   using the stored relative path; `DocumentStorage.resolve` rejects traversal and
   missing files. The original `file_name` is shown (never the internal path).
@@ -192,14 +197,15 @@ and safe deletion; `handlers/admin_files.py` is the thin callback/message router
   name. Only the relative path is stored in SQLite — no Bot API `file_id` reliance,
   no files in the Git checkout, no temporary file used as permanent storage.
 - **Validation**: extension whitelist (PDF/DOC/DOCX/PPT/PPTX/TXT, extensible via the
-  `UPLOAD_FORMATS` registry), MIME checks, magic-byte content sniffing (rejects a
-  renamed executable), configurable size limit (`BROCA_MAX_UPLOAD_MB`), safe display
+  `UPLOAD_FORMATS` registry), MIME checks, basic magic-byte content sniffing,
+  configurable size limit (`BROCA_MAX_UPLOAD_MB`), safe display
   filenames, path-traversal protection, SHA-256 duplicate detection
   (`documents.content_hash`), and disk-space (`ENOSPC`) error handling.
 - **Management**: edit title/description (text-input session), change category /
   material type / access level (validated callbacks), deactivate/reactivate (soft
-  delete by default), and permanent deletion only on explicit confirmation (removes
-  row + file). All mutations are written to `admin_actions`.
+  delete by default), and permanent deletion through a confirmation screen
+  (removes the row and attempts file cleanup). Mutations attempt a separate
+  best-effort `admin_actions` write; cleanup and audit failures are logged.
 - **Authorization**: every admin callback and message re-checks `Settings.is_admin`;
   services re-validate document/category existence and enum values server-side.
 - **Schema v2**: adds `documents.content_hash` (+ index) via a non-destructive
@@ -213,17 +219,19 @@ Everything runs inside Telegram; there is no web dashboard. Operator manual:
 
 - **Authorization.** `handlers/admin_core.py::AdminPresenter` checks
   `Settings.is_admin` on *every* `broca:adm:*` callback and every admin message
-  before dispatch, and each service calls `require_admin` again before any read
-  or write (`services/admin_common.py`). Hidden buttons are never the boundary:
-  non-admin callbacks get an alert and mutate nothing; non-admin messages are
-  ignored. Route arguments are typed (`ints=(...)`) so a forged
+  before dispatch, and administrative data reads and mutations recheck
+  `require_admin` in the service (`services/admin_common.py`). Hidden buttons
+  are never the boundary: non-admin callbacks get an alert and mutate nothing;
+  non-admin free text is ignored and panel-opening commands are rejected. Route
+  arguments are typed (`ints=(...)`) so a forged
   `broca:adm:cat:abc` never reaches a handler.
 - **Maintainable state.** One `PromptManager` holds every multi-step free-text
   prompt per admin (tagged by kind, 30-minute TTL, cleared by navigation and by
   opening the panel), and one declarative `AdminRouter` maps
-  `action → handler` with literal/placeholder segments — so no module duplicates
-  dispatch or state logic. Destructive actions always pass through a
-  confirmation screen.
+  `action → handler` with literal/placeholder segments. The normal UI shows
+  confirmation screens for category deactivation, permanent deletion, and
+  ban/unban; document deactivation and access overrides can be immediate. Except
+  for bans, confirmation callbacks are not bound to a pending server-side nonce.
 - **Categories** (`services/admin_categories.py`): browse as an indented tree,
   create roots or nested nodes, rename, describe, reorder, move (repository
   rejects self-parents/cycles; the picker hides the moving subtree), deactivate
@@ -231,8 +239,8 @@ Everything runs inside Telegram; there is no web dashboard. Operator manual:
   categories containing documents (active **or** inactive) or children are
   refused, including via forged confirmations.
 - **Documents** (`services/admin_documents.py`): filterable browser
-  (all/active/inactive/missing-file), title & description search, restore queue,
-  metadata edits (title, description, category, material type, access), soft
+  (all/active/inactive/missing-file), paginated title & description search,
+  restore queue, metadata edits (title, description, category, material type, access), soft
   deactivate/restore, and permanent delete behind explicit confirmation.
 - **Users** (`services/admin_users.py`): search by Telegram ID or username,
   profile (student status, registration, last activity, ban), manual
@@ -241,17 +249,17 @@ Everything runs inside Telegram; there is no web dashboard. Operator manual:
 - **Statistics** (`services/admin_stats.py`) and **audit** (`services/admin_audit.py`):
   aggregates derived from the same rows the library serves, and a paginated
   Persian rendering of `admin_actions`.
-- **Safe rendering.** All admin-entered text echoed into messages is HTML-escaped
-  (`texts._plain_text`) before Telethon's `parse_mode="html"` sees it, verified
-  against Telethon's real parser in tests.
+- **Safe rendering.** Text screens use `texts.escaped` with Telethon's HTML
+  parser; tests exercise the parser. Captions use plain text.
 
 ## 9c. Moderation & statistics (Phase 7 — delivered)
 
 - **Ban enforcement at the transport layer** (`handlers/moderation.py`,
-  `services/moderation.py`). Every ordinary-user message and callback is wrapped
-  by `guard(...)`, which reads `users.is_banned` **before** feature code runs.
+  `services/moderation.py`). Registered ordinary-user command and callback
+  handlers are wrapped by `guard(...)`, which reads `users.is_banned` **before**
+  feature code runs.
   A banned user is rejected on both transports — `/start`, `/help`, `/library`,
-  `/membership`, and every `broca:lib:*` callback (navigation *and* document
+  the library reply button, and every `broca:lib:*` callback (navigation and document
   delivery) plus the onboarding callbacks (membership recheck, student answer).
   Callbacks are acknowledged with an alert so Telegram stops spinning, and the
   ban screen replaces the message. Administrators are exempt by `ADMIN_IDS`, so a
@@ -259,19 +267,19 @@ Everything runs inside Telegram; there is no web dashboard. Operator manual:
   exemption is applied inside `OnboardingService._route` so the deeper gate
   agrees with the transport guard.
 - **Stored ban metadata.** `users.is_banned`, `users.ban_reason` and
-  `users.banned_at` (schema v1) are written together by `AdminUsersRepository.ban`
-  and cleared by `unban`; the acting administrator is recorded in
-  `admin_actions` (`user_ban` / `user_unban` with `admin_telegram_id`, target row
-  id and the reason), and the profile screen shows reason and ban date.
+  `users.banned_at` (schema v1) are written together by `UsersRepository.ban`
+  and cleared by `unban`; the acting administrator is recorded on a best-effort
+  basis in `admin_actions`, and the profile screen shows reason and ban date.
 - **Statistics are SQL aggregates.** `services/admin_stats.py` composes
   `users.stats()` (one row: totals, students/others/unknown, banned, active
   today/week/month, new registrations), `documents.stats()` (one row: totals by
   state/access/size), `categories.stats()`, `documents.counts_by_category()`
   (`LEFT JOIN` + `GROUP BY`, so empty categories appear as zero),
   `downloads.period_counts()`, `downloads.top_documents()` and
-  `downloads.daily_counts()` (7-day zero-filled series). No table is loaded into
-  Python to be counted — `tests/test_phase7_statistics.py` instruments the
-  connection and fails if more than a handful of rows come back.
+  `downloads.daily_counts()` (7-day zero-filled series). Counts are aggregated
+  in SQL; category depth loads the tree in memory and storage totals scan disk.
+  `tests/test_phase7_statistics.py` checks that large user/document tables are
+  not loaded into Python for the statistics snapshot.
 - **Activity feed.** `users.recent_registrations`, `downloads.recent` (one JOIN
   returning document title + user label) and `admin_actions.list_page`, each
   paginated; `services/admin_audit.py` maps action names to Persian labels and
@@ -280,16 +288,15 @@ Everything runs inside Telegram; there is no web dashboard. Operator manual:
   the profile directly, while a substring query returns a counted, paginated
   result list (`usearchp:<page>`) that keeps its query in the prompt store — so
   opening a result and coming back does not re-type the search.
-- **Live activity clock.** `users.touch_last_seen_if_stale` refreshes
-  `last_seen_at` during library navigation but only when the stored value is
-  older than 30 minutes, so "active today" is truthful without a write per press.
+- **Activity clock.** Onboarding and protected library rechecks refresh
+  `last_seen_at`; this currently takes a write transaction per interaction.
 
 ## 9d. Integrated user experience (Phase 8 — delivered)
 
 - **One flow.** `handlers/start.py` → `services/onboarding.py` decides one of
   BANNED / JOIN_CHANNEL / MEMBERSHIP_UNVERIFIABLE / ASK_STUDENT_STATUS / READY;
-  `handlers/library.py` renders whatever `services/library.py` allows. No handler
-  makes an access decision, and no service formats text.
+  `handlers/library.py` renders what `services/library.py` allows. Transport
+  guards also enforce private-chat and moderation checks before handlers run.
 - **Delivery is re-validated at send time** (`LibraryService.request_document`),
   in this order: onboarding gate (ban, live membership, student status) →
   document exists and is active → `CategoriesRepository.is_visible` (a recursive
@@ -299,9 +306,9 @@ Everything runs inside Telegram; there is no web dashboard. Operator manual:
   the keyboard was rendered before any of it changed.
 - **Anti-replay** (`LibraryService.begin_delivery`): a press claims a
   `(user, document)` slot for `DELIVERY_COOLDOWN_SECONDS`; repeats are refused
-  with a Persian alert and never reach `record_download`, so download counters
-  cannot be farmed. A send failure calls `release_delivery` so a real retry
-  works immediately.
+  with a Persian alert and do not reach `record_download` within that window.
+  This is a short, in-process cooldown, not durable replay prevention or a rate
+  limiter. A send failure releases the slot so a real retry works immediately.
 - **Navigation contract** (`keyboards/library.py`): nested screens carry
   «🔙 بازگشت» (to parent) and «🏠 خانه» (to root); the home screen carries
   neither. Subcategories and documents paginate independently
@@ -313,21 +320,21 @@ Everything runs inside Telegram; there is no web dashboard. Operator manual:
 - **No duplicate menus.** The admin panel is single-level; `/membership` was
   removed in favour of the contextual «✅ بررسی دسترسی» button; `/help` is a
   short pointer that carries the same next step instead of listing a menu.
-- **Persistent entry point.** `/start` attaches a reply keyboard with
-  «📚 ورود به کتابخانه», matched by an exact-text pattern handler so it can
-  never compete with the admin panel's catch-all message router.
+- **Persistent entry point.** `/start` sends the reply keyboard separately from
+  the inline screen. Telethon dispatches matching updates to multiple handlers;
+  the admin catch-all recognizes navigation and does not treat it as prompt input.
 
-## 10. Delivered project structure (Phases 1–8)
+## 10. Delivered project structure (Phases 1–9)
 
 ```
 broca_bot/
 ├── __init__.py / __main__.py / main.py
 ├── config.py / logging_config.py / texts.py
 ├── core/telegram_client.py
-├── handlers/{start,onboarding,membership,library}.py
+├── handlers/{start,onboarding,library}.py
 ├── handlers/moderation.py     # ban guard for messages + callbacks
 ├── handlers/{admin,admin_core,admin_categories,admin_files,admin_users,admin_stats}.py
-├── services/{membership,onboarding,library,storage}.py
+├── services/{membership,onboarding,library,storage,backup}.py
 ├── services/moderation.py     # read-side ban gate
 ├── services/{file_validation,admin_upload,category_tree}.py
 ├── services/{admin_common,admin_categories,admin_documents,admin_users,admin_stats,admin_audit}.py
@@ -337,9 +344,9 @@ broca_bot/
 │   ├── downloads.py / admin_actions.py / bot_settings.py
 │   └── __init__.py          # Repositories container / factory
 ├── keyboards/{user,library,admin}.py
-└── utils/{env_file,paths,single_instance,timestamps}.py
-tests/                       # 473 tests, no network
-docs/ADMIN.md                # operator manual for the Telegram admin panel
+└── utils/{env_file,formatting,paths,single_instance,sql,timestamps}.py
+tests/                       # offline pytest suite
+docs/ADMIN.md / docs/AUDIT.md # operator manual and audit findings
 requirements.txt / requirements-dev.txt / pyproject.toml
 .env.example / .gitignore / Procfile / README.md / docs/PLAN.md
 ```
@@ -360,7 +367,7 @@ requirements.txt / requirements-dev.txt / pyproject.toml
 | **6** | Telegram admin panel: categories, documents, users, stats, audit | ✅ done |
 | **7** | User moderation (search, profiles, ban/unban) + SQL statistics, activity feed, pagination | ✅ done |
 | **8** | Integrated UX: one Persian flow, navigation rules, delivery re-validation, anti-replay | ✅ done |
-| **9** | Deployment hardening: systemd/restart fallback, backups, final audit | planned |
+| **9** | Engineering/security audit and online SQLite snapshots | ✅ implemented; live deployment checks remain |
 
 Out of scope unless requested: payments, real identity verification, non-SQLite
 stores, web UI, languages beyond Persian.
@@ -369,9 +376,11 @@ stores, web UI, languages beyond Persian.
 
 - All state in `BROCA_DATA_DIR` outside the checkout; session/DB/documents
   survive restarts and crashes.
-- Primary: systemd service (`Restart=always`); fallback: supervised restart loop.
-- `Procfile` (`worker: python -m broca_bot`) already present for process managers.
-- Backup = copy `BROCA_DATA_DIR`.
+- Configure an external supervisor (for example systemd with restart on failure);
+  a systemd unit is not included. `Procfile` is available for process managers.
+- Use `python -m broca_bot --backup` for a verified SQLite snapshot; separately
+  copy matching documents and protect off-host backups. See the README restore
+  procedure. Copying the live DB file alone is not safe in WAL mode.
 
 ## 13. Testing strategy
 
@@ -391,28 +400,27 @@ stores, web UI, languages beyond Persian.
   rejection, persistence, session cleanup), document management (edits, soft and
   permanent deletion), the v1→v2 migration, and the admin handler workflow
   end-to-end (`FakeClient.download_media`, non-admin rejection, forged IDs).
-- Per-phase manual smoke checklist with real credentials kept in deployment docs.
+- Deployment smoke checklist and known limitations are in [AUDIT.md](AUDIT.md);
+  no real Telegram call was made during the audit.
 
 ## 14. Dependencies (minimal)
 
-- Runtime: `telethon` (1.x) — the only runtime dependency.
-- Dev: `pytest`, `pytest-asyncio`, `ruff`.
+- Runtime: `telethon` (1.x) is the only direct runtime dependency; pip also
+  installs Telethon's transitive dependencies.
+- Dev: `pytest`, `pytest-asyncio`, `ruff`, `mypy`.
 - Everything else is Python standard library.
 
 ## 15. Open points / prerequisites
 
-1. Real `BOT_TOKEN`, `API_ID`, `API_HASH` must be supplied via environment to run
-   against Telegram. Phase 1 was demonstrated offline (`--check` + a stub-client
-   startup/shutdown run); a live login is verified on the target host.
+1. Real `BOT_TOKEN`, `API_ID`, `API_HASH`, and explicit `ADMIN_IDS` must be
+   supplied via environment to run against Telegram. Authentication and session
+   reuse still need a live smoke test on the target host.
 2. The bot must be added to `@BrocaMed` **as an administrator** so Telethon
    `GetParticipantRequest` membership checks work.
 3. Exact persistent mount path on Altare: default `~/broca-data`; override with
    `BROCA_DATA_DIR` if the platform exposes a specific volume.
-4. Phase 5 adds admin document upload (Telethon download → validate → atomic
-   persistent storage) and document management. **Category creation is not yet a
-   bot workflow** — categories are currently seeded via `CategoriesRepository`
-   (e.g. an initial setup script); a guided category-management UI is planned
-   (Phase 5+). Upload requires at least one active category to exist.
-5. Live Telegram uploads/downloads are exercised offline with fakes
-   (`FakeClient.download_media` / `send_file`); real transfers are verified on the
-   target host with credentials.
+4. Category creation is available in the admin panel; upload requires at least
+   one active category. Existing deployments must explicitly set `ADMIN_IDS`.
+5. Uploads/downloads were exercised offline with fakes
+   (`FakeClient.download_media` / `send_file`); real transfers and membership
+   checks still need verification on the target host with credentials.

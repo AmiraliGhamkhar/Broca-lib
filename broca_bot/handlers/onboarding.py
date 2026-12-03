@@ -94,7 +94,5 @@ def _render(outcome: OnboardingOutcome, settings: Settings):
     if step is OnboardingStep.ASK_STUDENT_STATUS:
         return texts.STUDENT_QUESTION, student_question_keyboard()
     # READY
-    text = (
-        texts.READY_FULL if outcome.access_level is LibraryAccess.FULL else texts.READY_PUBLIC
-    )
+    text = texts.READY_FULL if outcome.access_level is LibraryAccess.FULL else texts.READY_PUBLIC
     return text, ready_keyboard()

@@ -1,7 +1,7 @@
 """User onboarding orchestration: registration, ban, membership, student status.
 
-The service is async (membership checks hit Telegram) and runs synchronous
-repository calls via ``asyncio.to_thread`` so the event loop is never blocked.
+The service is async (membership checks hit Telegram) and offloads synchronous
+repository calls with ``asyncio.to_thread``.
 It contains no Telegram I/O beyond the injected membership service, so every
 branch is unit-testable with a fake membership gateway and a real temp database.
 """
@@ -11,11 +11,18 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from enum import Enum
+from typing import Protocol
 
 from broca_bot.config import Settings
 from broca_bot.repositories.models import User
 from broca_bot.repositories.users import UsersRepository
-from broca_bot.services.membership import MembershipResult, MembershipService, MembershipStatus
+from broca_bot.services.membership import MembershipResult, MembershipStatus
+
+
+class MembershipChecker(Protocol):
+    """Membership gateway, implemented by Telegram and offline test doubles."""
+
+    async def check(self, user_id: int) -> MembershipResult: ...
 
 
 class OnboardingStep(Enum):
@@ -43,7 +50,7 @@ class OnboardingService:
     def __init__(
         self,
         users: UsersRepository,
-        membership: MembershipService,
+        membership: MembershipChecker,
         settings: Settings | None = None,
     ) -> None:
         self._users = users
@@ -54,7 +61,7 @@ class OnboardingService:
         # to lift that very ban. ``None`` (tests) disables the exemption.
         self._settings = settings
 
-    def _is_admin(self, telegram_id: int) -> bool:
+    def is_admin(self, telegram_id: int) -> bool:
         return self._settings is not None and self._settings.is_admin(telegram_id)
 
     async def start(
@@ -95,12 +102,22 @@ class OnboardingService:
         await asyncio.to_thread(self._users.set_student_status, telegram_id, is_student)
 
     async def answer_student_status(self, telegram_id: int, is_student: bool) -> OnboardingOutcome:
-        """Save the answer, then re-run the gate (fail-closed membership recheck)."""
-        await self.set_student_status(telegram_id, is_student)
+        """Accept one answer only after the ban and live-membership checks pass.
+
+        The conditional write prevents old buttons from reversing an existing
+        answer or a concurrent admin override. Admins may explicitly reset a
+        user's status to unanswered when a new declaration is desired.
+        """
+        outcome = await self.recheck(telegram_id)
+        if outcome.step is not OnboardingStep.ASK_STUDENT_STATUS:
+            return outcome
+        await asyncio.to_thread(
+            self._users.answer_student_status_if_unanswered, telegram_id, is_student
+        )
         return await self.recheck(telegram_id)
 
     async def _route(self, user: User) -> OnboardingOutcome:
-        if self._is_admin(user.telegram_id):
+        if self.is_admin(user.telegram_id):
             return await self._admin_outcome(user)
         if user.is_banned:
             return OnboardingOutcome(OnboardingStep.BANNED, user)
@@ -114,9 +131,7 @@ class OnboardingService:
             return OnboardingOutcome(OnboardingStep.JOIN_CHANNEL, user, membership=membership)
 
         if user.is_isfahan_student is None:
-            return OnboardingOutcome(
-                OnboardingStep.ASK_STUDENT_STATUS, user, membership=membership
-            )
+            return OnboardingOutcome(OnboardingStep.ASK_STUDENT_STATUS, user, membership=membership)
 
         access = LibraryAccess.FULL if user.is_isfahan_student else LibraryAccess.PUBLIC
         return OnboardingOutcome(

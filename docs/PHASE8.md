@@ -1,6 +1,10 @@
 # Phase 8 plan — integrated user experience
 
-## Audit findings (verified, not assumed)
+This document records the historical Phase 8 starting point and proposals. See
+[the status below](#status-delivered) and [AUDIT.md](AUDIT.md) for what the
+current implementation does and does not guarantee.
+
+## Historical audit findings (verified at the time)
 
 1. **Document in a deactivated category is deliverable by ID.** `request_document`
    checks `documents.is_active` and the access level, but never that the
@@ -61,9 +65,11 @@
 
 ## Status: delivered
 
-Implemented and covered by `tests/test_phase8_integration.py`. Where this plan
-differs from the code, the code wins: the chain check is
-`CategoriesRepository.is_visible`, the delivery claim is
-`LibraryService.begin_delivery`/`release_delivery` with a 3-second cooldown,
-and all outbound text goes through `handlers/rendering.py` (escaped text and
-`parse_mode="html"` in one call).
+The integrated flow is covered offline by `tests/test_phase8_integration.py`.
+This is a historical plan, not a guarantee that every proposed item was built:
+`CategoriesRepository.is_visible` checks the category chain, while
+`LibraryService.begin_delivery`/`release_delivery` provides only a 3-second,
+in-process cooldown. Document callbacks are not bound to a specific view or
+made permanently single-use. Text screens use `handlers/rendering.py`; file
+captions and callback alerts are sent as plain text. See [AUDIT.md](AUDIT.md)
+for the current security and operational limitations.

@@ -38,7 +38,8 @@ def test_concurrent_download_counter_no_lost_updates(db):
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(record, range(50)))
 
-    assert repos.documents.get_by_id(document.id).download_count == 50
+    updated = repos.documents.get_by_id(document.id)
+    assert updated is not None and updated.download_count == 50
     assert repos.downloads.count_for_document(document.id) == 50
 
 
@@ -59,7 +60,9 @@ async def test_concurrent_async_mixed_reads_writes(db):
     async def insert(i: int):
         await asyncio.to_thread(
             repos.documents.create,
-            title=f"doc{i}", file_name=f"f{i}", stored_file_path=f"f{i}",
+            title=f"doc{i}",
+            file_name=f"f{i}",
+            stored_file_path=f"f{i}",
             category_id=category.id,
         )
 

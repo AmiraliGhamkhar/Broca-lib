@@ -9,15 +9,19 @@ from broca_bot.repositories.database import Database
 from broca_bot.repositories.errors import IntegrityViolationError
 
 EXPECTED_TABLES = {
-    "users", "categories", "documents", "downloads", "admin_actions", "bot_settings",
+    "users",
+    "categories",
+    "documents",
+    "downloads",
+    "admin_actions",
+    "bot_settings",
 }
 
 
 def test_initialize_creates_all_tables(db):
     with db.connection() as conn:
         names = {
-            row[0]
-            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
     assert EXPECTED_TABLES <= names
 
@@ -108,7 +112,8 @@ def test_fresh_install_works_without_manual_sql(tmp_path):
     )
     user = repos.users.create(111)
     repos.downloads.record_download(user.id, document.id)
-    assert repos.documents.get_by_id(document.id).download_count == 1
+    stored = repos.documents.get_by_id(document.id)
+    assert stored is not None and stored.download_count == 1
 
 
 def test_foreign_key_enforced(repos):
@@ -149,10 +154,12 @@ def test_migration_v2_to_v3_adds_user_notes_and_indexes(tmp_path):
 
     database.initialize()  # re-run migrates forward
     assert database.schema_version() == 4
-    assert repos.documents.get_by_id(document.id).title == "old"
+    stored = repos.documents.get_by_id(document.id)
+    assert stored is not None and stored.title == "old"
     user = repos.users.create(111)
     repos.users.set_note(user.id, "یادداشت", updated_by=1)
-    assert repos.users.get_note(user.id).note == "یادداشت"
+    note = repos.users.get_note(user.id)
+    assert note is not None and note.note == "یادداشت"
     with database.connection() as conn:
         tables = {
             row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -207,7 +214,8 @@ def test_migration_v3_to_v4_adds_activity_indexes(tmp_path):
 
     database.initialize()
     assert database.schema_version() == 4
-    assert repos.users.get_by_telegram_id(777).id == user.id
+    stored_user = repos.users.get_by_telegram_id(777)
+    assert stored_user is not None and stored_user.id == user.id
     with database.connection() as conn:
         indexes = {
             row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")

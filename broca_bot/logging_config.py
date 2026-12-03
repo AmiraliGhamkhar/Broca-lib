@@ -7,8 +7,10 @@ import logging
 import sys
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 from broca_bot.config import Settings
+from broca_bot.utils.paths import secure_file
 
 _MAX_BYTES = 2_000_000
 _BACKUP_COUNT = 3
@@ -16,12 +18,46 @@ _BACKUP_COUNT = 3
 # Attributes present on every LogRecord; anything else came from ``extra=``.
 _STANDARD_ATTRS = frozenset(
     {
-        "args", "asctime", "created", "exc_info", "exc_text", "filename",
-        "funcName", "levelname", "levelno", "lineno", "module", "msecs",
-        "message", "msg", "name", "pathname", "process", "processName",
-        "relativeCreated", "stack_info", "taskName", "thread", "threadName",
+        "args",
+        "asctime",
+        "created",
+        "exc_info",
+        "exc_text",
+        "filename",
+        "funcName",
+        "levelname",
+        "levelno",
+        "lineno",
+        "module",
+        "msecs",
+        "message",
+        "msg",
+        "name",
+        "pathname",
+        "process",
+        "processName",
+        "relativeCreated",
+        "stack_info",
+        "taskName",
+        "thread",
+        "threadName",
     }
 )
+
+
+class PrivateRotatingFileHandler(RotatingFileHandler):
+    """Keep initial and newly rotated log files private."""
+
+    def _open(self):
+        path = Path(self.baseFilename)
+        secure_file(path)
+        stream = super()._open()
+        try:
+            secure_file(path)
+        except OSError:
+            stream.close()
+            raise
+        return stream
 
 
 class JsonFormatter(logging.Formatter):
@@ -48,11 +84,12 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 
-def setup_logging(settings: Settings) -> None:
-    """Configure root logging: JSON to stdout plus a rotating file under ``logs_dir``.
+def setup_logging(settings: Settings, *, log_to_file: bool = True) -> None:
+    """Configure JSON logs to stdout and, optionally, the rotating file.
 
-    Idempotent: calling it again replaces the handlers this function installed.
-    ``logs_dir`` must already exist (see ``utils.paths.ensure_data_dirs``).
+    Maintenance commands use stdout only to avoid multiple processes rotating
+    the same file. ``logs_dir`` must already exist when file logging is enabled.
+    Repeated calls replace the handlers this function installed.
     """
     root = logging.getLogger()
     for handler in list(root.handlers):
@@ -68,15 +105,20 @@ def setup_logging(settings: Settings) -> None:
     stream_handler._broca_handler = True  # type: ignore[attr-defined]
     root.addHandler(stream_handler)
 
-    file_handler = RotatingFileHandler(
-        settings.logs_dir / "broca.log",
-        maxBytes=_MAX_BYTES,
-        backupCount=_BACKUP_COUNT,
-        encoding="utf-8",
-    )
-    file_handler.setFormatter(formatter)
-    file_handler._broca_handler = True  # type: ignore[attr-defined]
-    root.addHandler(file_handler)
+    if log_to_file:
+        log_path = settings.logs_dir / "broca.log"
+        for existing in settings.logs_dir.glob("broca.log*"):
+            secure_file(existing)
+        file_handler = PrivateRotatingFileHandler(
+            log_path,
+            maxBytes=_MAX_BYTES,
+            backupCount=_BACKUP_COUNT,
+            encoding="utf-8",
+        )
+        secure_file(log_path)
+        file_handler.setFormatter(formatter)
+        file_handler._broca_handler = True  # type: ignore[attr-defined]
+        root.addHandler(file_handler)
 
     # Telethon is chatty at INFO level; keep only warnings and above.
     logging.getLogger("telethon").setLevel(logging.WARNING)

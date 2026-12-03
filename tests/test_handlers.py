@@ -31,7 +31,7 @@ async def test_start_new_member_is_asked_student_status(wired, repos):
     client, _membership, _service = wired
     event = FakeEvent(sender_id=42, first_name="Ali")
     await find_message_handler(client, "/start")(event)
-    assert texts.STUDENT_QUESTION in event.replies[0][0]
+    assert texts.STUDENT_QUESTION in event.replies[-1][0]
     assert repos.users.get_by_telegram_id(42) is not None
 
 
@@ -40,7 +40,7 @@ async def test_start_not_member_shows_join_screen(wired, settings):
     membership.result = MembershipResult(MembershipStatus.NOT_MEMBER)
     event = FakeEvent(sender_id=42)
     await find_message_handler(client, "/start")(event)
-    text, buttons = event.replies[0]
+    text, buttons = event.replies[-1]
     assert settings.channel_url in text
     assert buttons is not None
 
@@ -50,7 +50,7 @@ async def test_start_unverifiable_fails_closed(wired):
     membership.result = MembershipResult(MembershipStatus.UNVERIFIABLE)
     event = FakeEvent(sender_id=42)
     await find_message_handler(client, "/start")(event)
-    assert "امکان بررسی عضویت" in event.replies[0][0]
+    assert "امکان بررسی عضویت" in event.replies[-1][0]
 
 
 async def test_start_banned_user_is_blocked(wired, repos):
@@ -96,7 +96,7 @@ async def test_answered_user_not_asked_again(wired, repos):
     await find_callback_handler(client, texts.STUDENT_YES_CALLBACK_DATA)(FakeEvent(sender_id=42))
     event = FakeEvent(sender_id=42)
     await find_message_handler(client, "/start")(event)
-    assert event.replies[0][0] == texts.READY_FULL
+    assert event.replies[-1][0] == texts.READY_FULL
 
 
 async def test_library_gate_blocks_non_member(wired, settings):

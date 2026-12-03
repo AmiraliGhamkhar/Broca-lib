@@ -23,6 +23,7 @@ from tests.doubles import (
     find_admin_router,
     find_callback_handler,
     find_message_handler,
+    require_button_data,
 )
 
 ADMIN = 6094930586
@@ -64,7 +65,7 @@ def screen_of(event) -> str:
 
 def buttons_of(event):
     out = event.edits or event.replies
-    return {b.type.data for row in (out[0][1] or []) for b in row}
+    return {require_button_data(b) for row in (out[0][1] or []) for b in row}
 
 
 def seed_doc(repos, settings, category, *, title="سند", access="public", active=True):
@@ -92,7 +93,7 @@ async def test_admin_command_shows_full_main_menu(client, settings):
     await find_message_handler(client, "/admin")(event)
     text, buttons = event.replies[0]
     assert "پنل مدیریت" in text
-    data = {b.type.data for row in buttons for b in row}
+    data = {require_button_data(b) for row in buttons for b in row}
     assert {
         b"broca:adm:users",
         b"broca:adm:categories",
@@ -172,7 +173,9 @@ async def test_main_menu_navigation(client):
 async def test_panel_has_no_duplicate_submenus(client):
     """Phase 8: every panel button opens a *distinct* section."""
     event = await click(client, b"broca:adm:panel")
-    data = [b.type.data for row in (event.edits or event.replies)[0][1] or [] for b in row]
+    data = [
+        require_button_data(b) for row in (event.edits or event.replies)[0][1] or [] for b in row
+    ]
     assert len(data) == len(set(data))
     assert b"broca:adm:content" not in data
 
@@ -253,9 +256,7 @@ async def test_category_move_and_cycle_rejection(client, repos):
 async def test_category_deactivate_requires_confirmation(client, repos):
     node = repos.categories.create("ریشه")
     confirm = await click(client, f"broca:adm:catoff:{node.id}".encode())
-    assert texts.CATEGORY_DEACTIVATE_CONFIRM.format(
-        label="ریشه", doc_total=0
-    ) in screen_of(confirm)
+    assert texts.CATEGORY_DEACTIVATE_CONFIRM.format(label="ریشه", doc_total=0) in screen_of(confirm)
     assert repos.categories.get_by_id(node.id).is_active is True  # not yet
     event = await click(client, f"broca:adm:catoffok:{node.id}".encode())
     assert texts.CATEGORY_DEACTIVATED.format(name="ریشه") in screen_of(event)
@@ -296,9 +297,7 @@ async def test_document_filters_and_review(client, repos, settings):
     all_page = await click(client, b"broca:adm:list:all:0")
     assert all_page.edits[0][0].count("•") >= 0 and "2 فایل" in screen_of(all_page)
     active_page = await click(client, b"broca:adm:list:active:0")
-    assert f"broca:adm:doc:{active.id}:active" in {
-        d.decode() for d in buttons_of(active_page)
-    }
+    assert f"broca:adm:doc:{active.id}:active" in {d.decode() for d in buttons_of(active_page)}
     inactive_page = await click(client, b"broca:adm:list:inactive:0")
     assert f"broca:adm:doc:{inactive.id}:inactive" in {
         d.decode() for d in buttons_of(inactive_page)
@@ -335,6 +334,7 @@ async def test_document_detail_shows_counts_and_warning(client, repos, settings)
     path = DocumentStorage(settings.documents_dir, settings.temporary_dir).resolve(
         document.stored_file_path
     )
+    assert path is not None
     path.unlink()
     event = await click(client, f"broca:adm:doc:{document.id}:all".encode())
     assert texts.ADMIN_DOC_FILE_MISSING_WARNING in screen_of(event)
@@ -353,9 +353,7 @@ async def test_document_edit_and_access_and_category(client, repos, settings):
     event = await click(client, f"broca:adm:edacc:{document.id}:isfahan_students".encode())
     assert "ویژه دانشجویان" in screen_of(event)
     assert repos.documents.get_by_id(document.id).access_level == "isfahan_students"
-    assert any(
-        a.action == "document_change_access" for a in repos.admin_actions.list_recent()
-    )
+    assert any(a.action == "document_change_access" for a in repos.admin_actions.list_recent())
 
     await click(client, f"broca:adm:emat:{document.id}".encode())
     await click(client, f"broca:adm:edmat:{document.id}:book".encode())
@@ -568,15 +566,15 @@ def test_router_prefers_literal_and_rejects_ambiguity(client):
     router.add("mv", "*:*", handler)
     router.add("mv", "*:root", handler)
     route, args = router.parse(b"broca:adm:mv:5:root")
-    assert route.pattern == ("*", "root") and args == ["5", "root"]
+    assert route is not None and route.pattern == ("*", "root") and args == ["5", "root"]
     route, _args = router.parse(b"broca:adm:mv:5:9")
-    assert route.pattern == ("*", "*")
+    assert route is not None and route.pattern == ("*", "*")
     # Two equally specific routes => refuse to guess.
     ambiguous = AdminRouter()
     ambiguous.add("x", "*:a", handler)
     ambiguous.add("x", "*:b", handler)
     route, _args = ambiguous.parse(b"broca:adm:x:1:a")
-    assert route.action == "x" and route.pattern == ("*", "a")
+    assert route is not None and route.action == "x" and route.pattern == ("*", "a")
     assert ambiguous.parse(b"broca:adm:x:1:q")[0] is None
     # Wrong prefix, malformed or too many arguments never resolve.
     assert router.parse(b"broca:lib:home")[0] is None
@@ -612,7 +610,8 @@ def test_prompt_manager_expiry_and_replacement():
     prompts = PromptManager(ttl_seconds=60)
     prompts.set(1, "first", category_id="5")
     prompts.set(1, "second")
-    assert prompts.current(1).kind == "second"
+    current = prompts.current(1)
+    assert current is not None and current.kind == "second"
     assert prompts.get(1, "first") is None
     prompts.clear(1)
     assert prompts.current(1) is None
