@@ -6,7 +6,7 @@ import sqlite3
 
 from broca_bot.repositories.database import Database
 from broca_bot.repositories.errors import CategoryValidationError, wrap_db_errors
-from broca_bot.repositories.models import Category
+from broca_bot.repositories.models import Category, CategorySummary
 from broca_bot.utils.timestamps import utc_now_iso
 
 
@@ -43,6 +43,34 @@ class CategoriesRepository:
                 "SELECT * FROM categories WHERE id = ?", (category_id,)
             ).fetchone()
             return Category.from_row(row) if row else None
+
+    @wrap_db_errors
+    def is_visible(self, category_id: int) -> bool:
+        """Whether a category and **every ancestor** exist and are active.
+
+        One recursive-CTE query, so "is this document reachable in the library?"
+        is answered by the database rather than by trusting the caller. A
+        deactivated parent hides its whole subtree from users, so a document
+        filed under it must not be deliverable even by direct ID.
+        """
+        with self._db.connection() as conn:
+            row = conn.execute(
+                """
+                WITH RECURSIVE chain(id, parent_id, is_active) AS (
+                    SELECT id, parent_id, is_active FROM categories WHERE id = ?
+                    UNION ALL
+                    SELECT c.id, c.parent_id, c.is_active
+                    FROM categories c
+                    JOIN chain ON c.id = chain.parent_id
+                )
+                SELECT
+                    COUNT(*)                                  AS depth,
+                    COALESCE(MIN(is_active), 0)               AS all_active
+                FROM chain
+                """,
+                (category_id,),
+            ).fetchone()
+            return bool(row["depth"]) and bool(row["all_active"])
 
     @wrap_db_errors
     def list_roots(self, *, active_only: bool = True) -> list[Category]:
@@ -121,6 +149,108 @@ class CategoriesRepository:
         """Hard delete. Fails if the category has children or documents (FK RESTRICT)."""
         with self._db.transaction() as conn:
             conn.execute("DELETE FROM categories WHERE id = ?", (category_id,))
+
+    @wrap_db_errors
+    def nickname_exists(
+        self, name: str, parent_id: int | None, *, exclude_id: int | None = None
+    ) -> bool:
+        """Whether an active sibling in the same parent already uses *name*.
+
+        Sibling names are compared case-insensitively (after trimming) so the
+        admin panel cannot create two indistinguishable entries under one parent.
+        """
+        sql = "SELECT id, name FROM categories WHERE parent_id IS ? AND is_active = 1"
+        params: list[object] = [parent_id]
+        if exclude_id is not None:
+            sql += " AND id <> ?"
+            params.append(exclude_id)
+        wanted = name.strip().casefold()
+        with self._db.connection() as conn:
+            for row in conn.execute(sql, params):
+                if row["name"].strip().casefold() == wanted:
+                    return True
+        return False
+
+    @wrap_db_errors
+    def document_counts(self, category_id: int) -> tuple[int, int]:
+        """``(total, active)`` documents directly assigned to a category."""
+        with self._db.connection() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS total,
+                       COALESCE(SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END), 0) AS active
+                FROM documents WHERE category_id = ?
+                """,
+                (category_id,),
+            ).fetchone()
+            return int(row["total"]), int(row["active"])
+
+    @wrap_db_errors
+    def subtree_document_counts(self, category_id: int) -> tuple[int, int]:
+        """``(total, active)`` documents in the category **and all descendants**."""
+        sql = """
+            WITH RECURSIVE subtree(id) AS (
+                SELECT id FROM categories WHERE id = ?
+                UNION ALL
+                SELECT c.id FROM categories c JOIN subtree s ON c.parent_id = s.id
+            )
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN d.is_active = 1 THEN 1 ELSE 0 END), 0) AS active
+            FROM documents d WHERE d.category_id IN (SELECT id FROM subtree)
+        """
+        with self._db.connection() as conn:
+            row = conn.execute(sql, (category_id,)).fetchone()
+            return int(row["total"]), int(row["active"])
+
+    @wrap_db_errors
+    def children_count(self, category_id: int) -> int:
+        with self._db.connection() as conn:
+            return int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM categories WHERE parent_id = ?", (category_id,)
+                ).fetchone()[0]
+            )
+
+    @wrap_db_errors
+    def stats(self) -> tuple[int, int, int]:
+        """(total, active, inactive) category counts in one aggregate query."""
+        with self._db.connection() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS total,
+                       COALESCE(SUM(is_active = 1), 0) AS active,
+                       COALESCE(SUM(is_active = 0), 0) AS inactive
+                FROM categories
+                """
+            ).fetchone()
+            return int(row["total"]), int(row["active"]), int(row["inactive"])
+
+    @wrap_db_errors
+    def summary(self, category_id: int) -> CategorySummary | None:
+        """A single read combining the category with the counts admins need."""
+        with self._db.connection() as conn:
+            category = self._get(conn, category_id)
+            if category is None:
+                return None
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS total,
+                       COALESCE(SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END), 0) AS active
+                FROM documents WHERE category_id = ?
+                """,
+                (category_id,),
+            ).fetchone()
+            children = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM categories WHERE parent_id = ?", (category_id,)
+                ).fetchone()[0]
+            )
+            return CategorySummary(
+                category=category,
+                doc_total=int(row["total"]),
+                doc_active=int(row["active"]),
+                children_total=children,
+            )
 
     def _list_children(self, parent_id: int | None, *, active_only: bool) -> list[Category]:
         sql = "SELECT * FROM categories WHERE parent_id IS ?"

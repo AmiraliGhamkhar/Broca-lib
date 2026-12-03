@@ -3,13 +3,22 @@
 The schema is idempotent (``CREATE ... IF NOT EXISTS``) so initialization works
 on a fresh installation and is safe to re-run. ``SCHEMA_VERSION`` is stored in
 ``PRAGMA user_version`` to support future migrations.
+
+Version history
+---------------
+* **1** — users, categories, documents, downloads, admin_actions, bot_settings.
+* **2** — adds ``documents.content_hash`` (duplicate detection).
+* **3** — adds ``user_notes`` (admin notes about users) and an index on
+  ``admin_actions.action`` (audit filtering).
+* **4** — Phase 7 moderation/statistics: covering indexes so the aggregate
+  screens run inside SQLite instead of scanning tables in Python.
 """
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 4
 
-SCHEMA_SQL = """
+SCHEMA_V2_SQL = """
 CREATE TABLE IF NOT EXISTS users (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     telegram_id         INTEGER NOT NULL UNIQUE,
@@ -96,3 +105,36 @@ CREATE INDEX IF NOT EXISTS idx_downloads_time      ON downloads(downloaded_at);
 CREATE INDEX IF NOT EXISTS idx_admin_actions_admin ON admin_actions(admin_telegram_id);
 CREATE INDEX IF NOT EXISTS idx_admin_actions_time  ON admin_actions(created_at);
 """
+
+# --- v3 additions (Phase 6: admin panel) ------------------------------------
+
+SCHEMA_V3_SQL = """
+-- Free-text notes administrators keep about a user (e.g. support context).
+CREATE TABLE IF NOT EXISTS user_notes (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    note       TEXT NOT NULL,
+    updated_by INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_actions_action ON admin_actions(action);
+CREATE INDEX IF NOT EXISTS idx_documents_category_active
+    ON documents(category_id, is_active);
+"""
+
+# --- v4 additions (Phase 7: moderation & statistics) ------------------------
+
+SCHEMA_V4_SQL = """
+-- Activity windows (active today/this week/this month) filter on last_seen_at.
+CREATE INDEX IF NOT EXISTS idx_users_last_seen ON users(last_seen_at);
+CREATE INDEX IF NOT EXISTS idx_users_created   ON users(created_at);
+CREATE INDEX IF NOT EXISTS idx_users_banned_at ON users(banned_at);
+-- "documents by category" and the top-downloads ranking.
+CREATE INDEX IF NOT EXISTS idx_documents_downloads
+    ON documents(download_count DESC);
+-- Recent activity feed: newest downloads / audit rows without a full scan.
+CREATE INDEX IF NOT EXISTS idx_downloads_time_id ON downloads(downloaded_at, id);
+CREATE INDEX IF NOT EXISTS idx_admin_actions_time_id ON admin_actions(created_at, id);
+"""
+
+SCHEMA_SQL = SCHEMA_V2_SQL + SCHEMA_V3_SQL + SCHEMA_V4_SQL

@@ -3,11 +3,44 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 
 from broca_bot.repositories.database import Database
 from broca_bot.repositories.errors import DuplicateUserError, wrap_db_errors
-from broca_bot.repositories.models import User
+from broca_bot.repositories.models import User, UserNote
 from broca_bot.utils.timestamps import utc_now_iso
+
+
+@dataclass(frozen=True)
+class UserStats:
+    """Aggregate user counters for the admin statistics screen.
+
+    Every field is computed by one SQL aggregate query — no table is ever loaded
+    into Python to count it.
+    """
+
+    total: int
+    students: int
+    others: int
+    unknown: int
+    banned: int
+    active_last_day: int
+    active_last_week: int
+    active_last_month: int
+    registered_last_day: int
+    registered_last_week: int
+    banned_last_week: int
+
+
+# Rolling activity windows, evaluated by SQLite in UTC (the clock every stored
+# timestamp is written with). The bounds are fixed SQL literals — a bound
+# parameter cannot carry an expression — so they come from this constant map
+# rather than from user input.
+WINDOW_SQL = {
+    "day": "strftime('%Y-%m-%dT%H:%M:%S', 'now', '-1 day')",
+    "week": "strftime('%Y-%m-%dT%H:%M:%S', 'now', '-7 days')",
+    "month": "strftime('%Y-%m-%dT%H:%M:%S', 'now', '-30 days')",
+}
 
 
 class UsersRepository:
@@ -95,6 +128,55 @@ class UsersRepository:
             )
 
     @wrap_db_errors
+    def touch_last_seen_if_stale(self, telegram_id: int, *, minutes: int = 30) -> None:
+        """Refresh ``last_seen_at`` only when it is older than *minutes*.
+
+        Activity statistics read this column, but writing it on every button
+        press would turn browsing into a stream of write transactions. The
+        ``WHERE`` clause makes the common case a no-op, so the clock stays
+        accurate to the half hour at a fraction of the cost.
+        """
+        with self._db.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE users SET last_seen_at = ?
+                WHERE telegram_id = ?
+                  AND (last_seen_at IS NULL
+                       OR substr(last_seen_at, 1, 19) <
+                          strftime('%Y-%m-%dT%H:%M:%S', 'now', ?))
+                """,
+                (utc_now_iso(), telegram_id, f"-{int(minutes)} minutes"),
+            )
+
+    @wrap_db_errors
+    def update_profile(
+        self,
+        telegram_id: int,
+        *,
+        username: str | None = None,
+        first_name: str | None = None,
+        last_name: str | None = None,
+    ) -> None:
+        """Refresh profile fields an administrator corrected manually."""
+        fields: list[str] = []
+        params: list[object] = []
+        for column, value in (
+            ("username", username),
+            ("first_name", first_name),
+            ("last_name", last_name),
+        ):
+            if value is not None:
+                fields.append(f"{column} = ?")
+                params.append(value)
+        if not fields:
+            return
+        params.append(telegram_id)
+        with self._db.transaction() as conn:
+            conn.execute(
+                f"UPDATE users SET {', '.join(fields)} WHERE telegram_id = ?", params
+            )
+
+    @wrap_db_errors
     def set_student_status(self, telegram_id: int, is_student: bool | None) -> None:
         """Record the self-declared student status (None resets to unknown)."""
         value = None if is_student is None else int(is_student)
@@ -145,6 +227,51 @@ class UsersRepository:
             return [User.from_row(row) for row in rows]
 
     @wrap_db_errors
+    def search_page(
+        self, query: str, *, limit: int = 20, offset: int = 0
+    ) -> list[User]:
+        """One page of substring search results (ID, username, first/last name)."""
+        pattern = f"%{query}%"
+        with self._db.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM users
+                WHERE username LIKE ? OR first_name LIKE ? OR last_name LIKE ?
+                   OR CAST(telegram_id AS TEXT) LIKE ?
+                ORDER BY created_at DESC, id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (pattern, pattern, pattern, pattern, limit, offset),
+            ).fetchall()
+            return [User.from_row(row) for row in rows]
+
+    @wrap_db_errors
+    def count_search(self, query: str) -> int:
+        """Row count for the same predicate ``search_page`` uses."""
+        pattern = f"%{query}%"
+        with self._db.connection() as conn:
+            return int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*) FROM users
+                    WHERE username LIKE ? OR first_name LIKE ? OR last_name LIKE ?
+                       OR CAST(telegram_id AS TEXT) LIKE ?
+                    """,
+                    (pattern, pattern, pattern, pattern),
+                ).fetchone()[0]
+            )
+
+    @wrap_db_errors
+    def find_by_username(self, username: str) -> User | None:
+        """Case-insensitive exact username match (Telegram usernames are unique)."""
+        with self._db.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM users WHERE username = ? COLLATE NOCASE ORDER BY id DESC LIMIT 1",
+                (username.lstrip("@").strip(),),
+            ).fetchone()
+            return User.from_row(row) if row else None
+
+    @wrap_db_errors
     def list_all(self, *, limit: int = 100, offset: int = 0) -> list[User]:
         with self._db.connection() as conn:
             rows = conn.execute(
@@ -157,6 +284,120 @@ class UsersRepository:
     def count(self) -> int:
         with self._db.connection() as conn:
             return int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+
+    @wrap_db_errors
+    def stats(self) -> UserStats:
+        """All user counters in a single aggregate query.
+
+        Activity windows compare stored ISO timestamps (``YYYY-MM-DDTHH:MM:SS``)
+        against ``strftime('now', '-N days')``, which SQLite evaluates in UTC —
+        the same clock the timestamps are written with.
+        """
+        with self._db.connection() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    COUNT(*)                                              AS total,
+                    COALESCE(SUM(is_isfahan_student = 1), 0)              AS students,
+                    COALESCE(SUM(is_isfahan_student = 0), 0)              AS others,
+                    COALESCE(SUM(is_isfahan_student IS NULL), 0)          AS unknown,
+                    COALESCE(SUM(is_banned = 1), 0)                       AS banned,
+                    COALESCE(SUM(
+                        substr(last_seen_at, 1, 19) >= {day}), 0)          AS active_day,
+                    COALESCE(SUM(
+                        substr(last_seen_at, 1, 19) >= {week}), 0)         AS active_week,
+                    COALESCE(SUM(
+                        substr(last_seen_at, 1, 19) >= {month}), 0)        AS active_month,
+                    COALESCE(SUM(
+                        substr(created_at, 1, 19) >= {day}), 0)            AS new_day,
+                    COALESCE(SUM(
+                        substr(created_at, 1, 19) >= {week}), 0)           AS new_week,
+                    COALESCE(SUM(
+                        is_banned = 1
+                        AND substr(banned_at, 1, 19) >= {week}), 0)        AS banned_week
+                FROM users
+                """.format(**WINDOW_SQL)
+            ).fetchone()
+            return UserStats(
+                total=int(row["total"]),
+                students=int(row["students"]),
+                others=int(row["others"]),
+                unknown=int(row["unknown"]),
+                banned=int(row["banned"]),
+                active_last_day=int(row["active_day"]),
+                active_last_week=int(row["active_week"]),
+                active_last_month=int(row["active_month"]),
+                registered_last_day=int(row["new_day"]),
+                registered_last_week=int(row["new_week"]),
+                banned_last_week=int(row["banned_week"]),
+            )
+
+    @wrap_db_errors
+    def list_page(
+        self,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+        banned_only: bool = False,
+        students_only: bool = False,
+    ) -> list[User]:
+        sql = "SELECT * FROM users WHERE 1 = 1"
+        params: list[object] = []
+        if banned_only:
+            sql += " AND is_banned = 1"
+        if students_only:
+            sql += " AND is_isfahan_student = 1"
+        sql += " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+        params.extend([limit, offset])
+        with self._db.connection() as conn:
+            rows = conn.execute(sql, params).fetchall()
+            return [User.from_row(row) for row in rows]
+
+    @wrap_db_errors
+    def count_filtered(
+        self, *, banned_only: bool = False, students_only: bool = False
+    ) -> int:
+        sql = "SELECT COUNT(*) FROM users WHERE 1 = 1"
+        if banned_only:
+            sql += " AND is_banned = 1"
+        if students_only:
+            sql += " AND is_isfahan_student = 1"
+        with self._db.connection() as conn:
+            return int(conn.execute(sql).fetchone()[0])
+
+    # --- admin notes --------------------------------------------------------
+
+    @wrap_db_errors
+    def get_note(self, user_id: int) -> UserNote | None:
+        with self._db.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM user_notes WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            return UserNote.from_row(row) if row else None
+
+    @wrap_db_errors
+    def set_note(self, user_id: int, note: str, *, updated_by: int) -> UserNote:
+        with self._db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO user_notes (user_id, note, updated_by, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    note = excluded.note,
+                    updated_by = excluded.updated_by,
+                    updated_at = excluded.updated_at
+                """,
+                (user_id, note, updated_by, utc_now_iso()),
+            )
+            row = conn.execute(
+                "SELECT * FROM user_notes WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            return UserNote.from_row(row)
+
+    @wrap_db_errors
+    def delete_note(self, user_id: int) -> None:
+        with self._db.transaction() as conn:
+            conn.execute("DELETE FROM user_notes WHERE user_id = ?", (user_id,))
 
     @staticmethod
     def _get_by_id(conn: sqlite3.Connection, user_id: int) -> User:

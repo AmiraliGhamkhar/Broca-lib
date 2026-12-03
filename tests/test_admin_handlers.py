@@ -63,6 +63,7 @@ def all_data(buttons):
 
 
 async def start_upload(client, category_id):
+    await click(client, b"broca:adm:documents")
     await click(client, b"broca:adm:add")
     await click(client, f"broca:adm:upcat:{category_id}".encode())
 
@@ -71,7 +72,7 @@ async def start_upload(client, category_id):
 
 
 async def test_non_admin_callback_rejected(client):
-    event = await click(client, b"broca:adm:files", sender=999)
+    event = await click(client, b"broca:adm:documents", sender=999)
     assert event.edits == []
     assert any(texts.ADMIN_ONLY in args for args, _kw in event.answers)
 
@@ -86,7 +87,6 @@ async def test_non_admin_message_ignored(client):
 
 async def test_full_upload_flow(client, repos, settings):
     category = repos.categories.create("علوم پایه")
-    await click(client, b"broca:adm:files")
     await start_upload(client, category.id)
 
     event = await send(client, message=make_file_message("a.pdf", "application/pdf", 100))
@@ -94,7 +94,7 @@ async def test_full_upload_flow(client, repos, settings):
     assert len(client.downloads) == 1
 
     event = await send(client, text="جزوه آناتومی")
-    assert texts.UPLOAD_ENTER_DESCRIPTION in event.replies[0][0]
+    assert texts.UPLOAD_ENTER_DESCRIPTION in event.edits[0][0]
 
     await click(client, b"broca:adm:upskip")
     await click(client, b"broca:adm:upmat:lecture_notes")
@@ -164,7 +164,7 @@ async def test_cancel_upload(client, repos):
     category = repos.categories.create("c")
     await start_upload(client, category.id)
     event = await click(client, b"broca:adm:cancel")
-    assert texts.ADMIN_FILES_MENU in event.edits[0][0]
+    assert texts.DOCUMENT_MENU in event.edits[0][0]
 
 
 # --- document management -----------------------------------------------------
@@ -172,25 +172,26 @@ async def test_cancel_upload(client, repos):
 
 async def test_forged_document_id(client):
     event = await click(client, b"broca:adm:doc:999999")
-    assert texts.DOC_NOT_FOUND in event.edits[0][0]
+    assert "فایل یافت نشد" in event.edits[0][0]
 
 
 async def test_list_pagination(client, repos, settings):
     category = repos.categories.create("c")
     for i in range(11):
         seed_doc(repos, settings, category, title=f"سند {i}")
-    event = await click(client, b"broca:adm:list:0")
+    event = await click(client, b"broca:adm:list:all:0")
     text, buttons = event.edits[0]
-    assert "صفحهٔ 1/2" in text
-    assert b"broca:adm:list:1" in all_data(buttons)
+    assert "1/2" in text
+    assert b"broca:adm:list:all:1" in all_data(buttons)
 
 
 async def test_edit_title_flow(client, repos, settings):
     category = repos.categories.create("c")
     document = seed_doc(repos, settings, category)
-    await click(client, f"broca:adm:etitle:{document.id}".encode())
+    event = await click(client, f"broca:adm:etitle:{document.id}".encode())
+    assert texts.ADMIN_DOC_EDIT_PROMPT["title"] in event.edits[0][0]
     event = await send(client, text="عنوان جدید")
-    assert texts.DOC_UPDATED in event.replies[0][0]
+    assert "عنوان جدید" in event.edits[0][0]  # detail screen re-rendered
     assert repos.documents.get_by_id(document.id).title == "عنوان جدید"
 
 
@@ -213,8 +214,17 @@ async def test_toggle_active_flow(client, repos, settings):
     category = repos.categories.create("c")
     document = seed_doc(repos, settings, category)
     event = await click(client, f"broca:adm:toggle:{document.id}".encode())
-    assert texts.DOC_STATUS_INACTIVE in event.edits[0][0]
+    assert texts.ADMIN_DOC_DEACTIVATED.format(title=document.title) in event.edits[0][0]
     assert repos.documents.get_by_id(document.id).is_active is False
+
+
+async def test_restore_flow(client, repos, settings):
+    category = repos.categories.create("c")
+    document = seed_doc(repos, settings, category)
+    await click(client, f"broca:adm:toggle:{document.id}".encode())
+    event = await click(client, f"broca:adm:restore:{document.id}".encode())
+    assert texts.ADMIN_DOC_RESTORED.format(title=document.title) in event.edits[0][0]
+    assert repos.documents.get_by_id(document.id).is_active is True
 
 
 async def test_delete_flow(client, repos, settings):
@@ -224,10 +234,10 @@ async def test_delete_flow(client, repos, settings):
     path = storage.resolve(document.stored_file_path)
 
     event = await click(client, f"broca:adm:del:{document.id}".encode())
-    assert texts.DOC_DELETE_CONFIRM.format(title=document.title) in event.edits[0][0]
+    assert texts.ADMIN_DOC_DELETE_CONFIRM.format(title=document.title) in event.edits[0][0]
     assert repos.documents.get_by_id(document.id) is not None  # not deleted yet
 
     event = await click(client, f"broca:adm:delok:{document.id}".encode())
-    assert texts.DOC_DELETED in event.edits[0][0]
+    assert texts.ADMIN_DOC_DELETED.format(title=document.title) in event.edits[0][0]
     assert repos.documents.get_by_id(document.id) is None
     assert not path.exists()

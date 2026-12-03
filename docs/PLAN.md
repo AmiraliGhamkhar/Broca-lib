@@ -1,9 +1,10 @@
 # Broca Library — Technical Implementation Plan
 
-Phased delivery. **Phases 0–5 are complete** (plan; foundation + bot skeleton;
+Phased delivery. **Phases 0–6 are complete** (plan; foundation + bot skeleton;
 SQLite data layer; user onboarding + membership + student status; library
-browsing & document delivery; admin document upload & file management). Each
-phase is implemented, tested, and reported independently.
+browsing & document delivery; admin document upload & file management; the
+complete Telegram admin panel). Each phase is implemented, tested, and reported
+independently.
 
 > **Revision after Phase 1:** per the Phase 1 request, the package is named
 > `broca_bot`, environment variables use the exact names specified
@@ -99,12 +100,14 @@ $BROCA_DATA_DIR/                  # default ~/broca-data; production: /var/lib/b
 - Document files (later phases) get generated safe names; original filename is
   metadata; no user input reaches a path, so traversal is impossible.
 
-## 6. Database schema (Phases 2 & 5 — delivered)
+## 6. Database schema (Phases 2, 5, 6 & 7 — delivered)
 
 Implemented in `broca_bot/repositories/` (stdlib `sqlite3`, no ORM). Idempotent
-DDL in `schema.py`, versioned with `PRAGMA user_version` (currently **2**); foreign
+DDL in `schema.py`, versioned with `PRAGMA user_version` (currently **4**); foreign
 keys ON, WAL journal, `busy_timeout`; all SQL parameterized. Additive migrations
-run in `Database.initialize` (v2 adds `documents.content_hash`). Six tables:
+run in `Database.initialize` (v2 adds `documents.content_hash`; v3 adds
+`user_notes` and audit/listing indexes; v4 adds the activity/aggregation
+indexes for Phase 7). Seven tables:
 
 - `users` — `telegram_id` unique; self-declared `is_isfahan_student`
   (NULL = unknown / 1 = student / 0 = other); ban fields; timestamps.
@@ -114,8 +117,10 @@ run in `Database.initialize` (v2 adds `documents.content_hash`). Six tables:
   `content_hash` (SHA-256, duplicate detection), `download_count`, soft-delete
   `is_active`.
 - `downloads` — append-only log; counter bumped atomically with each insert.
-- `admin_actions` — append-only audit log.
+- `admin_actions` — append-only audit log (Phase 6 renders it; action names are
+  stable).
 - `bot_settings` — key/value store.
+- `user_notes` (v3) — one free-text administrator note per user.
 
 Concurrency: a fresh connection per operation (never shared across handlers or
 threads), `BEGIN IMMEDIATE` for serialized writes, WAL for concurrent readers.
@@ -149,10 +154,12 @@ only; `services/storage.py` (`DocumentStorage`) safely resolves stored files;
   `parent_id IS NULL`, children via `parent_id`). No semester/subject/course names
   are hard-coded. Subtree document counts are computed per category from the
   access-filtered document set.
-- **Navigation**: کتابخانه → دسته‌بندی → … → فایل‌های موجود → انتخاب فایل → دریافت
-  فایل. Back (to parent), home, and pagination (`DOCUMENTS_PER_PAGE = 5`). Callback
-  data is compact: `broca:lib:home`, `broca:lib:cat:<id>:<page>`,
-  `broca:lib:doc:<id>` — no paths or storage identifiers.
+- **Navigation**: کتابخانه → دسته‌بندی → ترم → درس → جزوات → انتخاب فایل → ارسال
+  فایل. Back (to parent), home, and independent pagination for subcategories
+  (`CATEGORIES_PER_PAGE = 6`) and documents (`DOCUMENTS_PER_PAGE = 5`). Callback
+  data is compact: `broca:lib:home[:<cat_page>]`,
+  `broca:lib:cat:<id>:<doc_page>:<cat_page>`, `broca:lib:doc:<id>` — no paths,
+  titles or storage identifiers, so nothing sensitive can be read off a button.
 - **Access filtering**: listings use `Documents.list_accessible(is_isfahan_student)`
   so restricted (`isfahan_students`) and inactive documents never appear for
   users without access; counts use the same filtered set.
@@ -199,16 +206,131 @@ and safe deletion; `handlers/admin_files.py` is the thin callback/message router
   in-place migration in `Database.initialize` (legacy v1 databases are upgraded
   automatically; existing rows are preserved).
 
-## 10. Delivered project structure (Phases 1–5)
+## 9b. Telegram admin panel (Phase 6 — delivered)
+
+Everything runs inside Telegram; there is no web dashboard. Operator manual:
+**`docs/ADMIN.md`**.
+
+- **Authorization.** `handlers/admin_core.py::AdminPresenter` checks
+  `Settings.is_admin` on *every* `broca:adm:*` callback and every admin message
+  before dispatch, and each service calls `require_admin` again before any read
+  or write (`services/admin_common.py`). Hidden buttons are never the boundary:
+  non-admin callbacks get an alert and mutate nothing; non-admin messages are
+  ignored. Route arguments are typed (`ints=(...)`) so a forged
+  `broca:adm:cat:abc` never reaches a handler.
+- **Maintainable state.** One `PromptManager` holds every multi-step free-text
+  prompt per admin (tagged by kind, 30-minute TTL, cleared by navigation and by
+  opening the panel), and one declarative `AdminRouter` maps
+  `action → handler` with literal/placeholder segments — so no module duplicates
+  dispatch or state logic. Destructive actions always pass through a
+  confirmation screen.
+- **Categories** (`services/admin_categories.py`): browse as an indented tree,
+  create roots or nested nodes, rename, describe, reorder, move (repository
+  rejects self-parents/cycles; the picker hides the moving subtree), deactivate
+  (confirmed; documents preserved), and hard-delete only empty subtrees —
+  categories containing documents (active **or** inactive) or children are
+  refused, including via forged confirmations.
+- **Documents** (`services/admin_documents.py`): filterable browser
+  (all/active/inactive/missing-file), title & description search, restore queue,
+  metadata edits (title, description, category, material type, access), soft
+  deactivate/restore, and permanent delete behind explicit confirmation.
+- **Users** (`services/admin_users.py`): search by Telegram ID or username,
+  profile (student status, registration, last activity, ban), manual
+  self-declared-status override, ban/unban (optional reason, confirmed), and one
+  free-text admin note per user (`user_notes`).
+- **Statistics** (`services/admin_stats.py`) and **audit** (`services/admin_audit.py`):
+  aggregates derived from the same rows the library serves, and a paginated
+  Persian rendering of `admin_actions`.
+- **Safe rendering.** All admin-entered text echoed into messages is HTML-escaped
+  (`texts._plain_text`) before Telethon's `parse_mode="html"` sees it, verified
+  against Telethon's real parser in tests.
+
+## 9c. Moderation & statistics (Phase 7 — delivered)
+
+- **Ban enforcement at the transport layer** (`handlers/moderation.py`,
+  `services/moderation.py`). Every ordinary-user message and callback is wrapped
+  by `guard(...)`, which reads `users.is_banned` **before** feature code runs.
+  A banned user is rejected on both transports — `/start`, `/help`, `/library`,
+  `/membership`, and every `broca:lib:*` callback (navigation *and* document
+  delivery) plus the onboarding callbacks (membership recheck, student answer).
+  Callbacks are acknowledged with an alert so Telegram stops spinning, and the
+  ban screen replaces the message. Administrators are exempt by `ADMIN_IDS`, so a
+  mistakenly banned admin can still open `/admin` and lift the ban; the same
+  exemption is applied inside `OnboardingService._route` so the deeper gate
+  agrees with the transport guard.
+- **Stored ban metadata.** `users.is_banned`, `users.ban_reason` and
+  `users.banned_at` (schema v1) are written together by `AdminUsersRepository.ban`
+  and cleared by `unban`; the acting administrator is recorded in
+  `admin_actions` (`user_ban` / `user_unban` with `admin_telegram_id`, target row
+  id and the reason), and the profile screen shows reason and ban date.
+- **Statistics are SQL aggregates.** `services/admin_stats.py` composes
+  `users.stats()` (one row: totals, students/others/unknown, banned, active
+  today/week/month, new registrations), `documents.stats()` (one row: totals by
+  state/access/size), `categories.stats()`, `documents.counts_by_category()`
+  (`LEFT JOIN` + `GROUP BY`, so empty categories appear as zero),
+  `downloads.period_counts()`, `downloads.top_documents()` and
+  `downloads.daily_counts()` (7-day zero-filled series). No table is loaded into
+  Python to be counted — `tests/test_phase7_statistics.py` instruments the
+  connection and fails if more than a handful of rows come back.
+- **Activity feed.** `users.recent_registrations`, `downloads.recent` (one JOIN
+  returning document title + user label) and `admin_actions.list_page`, each
+  paginated; `services/admin_audit.py` maps action names to Persian labels and
+  formats timestamps in the configured timezone.
+- **Pagination.** User search now has two modes: an exact ID/username match opens
+  the profile directly, while a substring query returns a counted, paginated
+  result list (`usearchp:<page>`) that keeps its query in the prompt store — so
+  opening a result and coming back does not re-type the search.
+- **Live activity clock.** `users.touch_last_seen_if_stale` refreshes
+  `last_seen_at` during library navigation but only when the stored value is
+  older than 30 minutes, so "active today" is truthful without a write per press.
+
+## 9d. Integrated user experience (Phase 8 — delivered)
+
+- **One flow.** `handlers/start.py` → `services/onboarding.py` decides one of
+  BANNED / JOIN_CHANNEL / MEMBERSHIP_UNVERIFIABLE / ASK_STUDENT_STATUS / READY;
+  `handlers/library.py` renders whatever `services/library.py` allows. No handler
+  makes an access decision, and no service formats text.
+- **Delivery is re-validated at send time** (`LibraryService.request_document`),
+  in this order: onboarding gate (ban, live membership, student status) →
+  document exists and is active → `CategoriesRepository.is_visible` (a recursive
+  CTE proving the category *and every ancestor* is active) → access level. A
+  forged `broca:lib:doc:<id>`, a withdrawn file, a hidden branch, a revoked
+  student status, a lost membership and a fresh ban all fail here even though
+  the keyboard was rendered before any of it changed.
+- **Anti-replay** (`LibraryService.begin_delivery`): a press claims a
+  `(user, document)` slot for `DELIVERY_COOLDOWN_SECONDS`; repeats are refused
+  with a Persian alert and never reach `record_download`, so download counters
+  cannot be farmed. A send failure calls `release_delivery` so a real retry
+  works immediately.
+- **Navigation contract** (`keyboards/library.py`): nested screens carry
+  «🔙 بازگشت» (to parent) and «🏠 خانه» (to root); the home screen carries
+  neither. Subcategories and documents paginate independently
+  (`broca:lib:cat:<id>:<doc_page>:<cat_page>`).
+- **One button vocabulary.** Duplicate label constants were merged
+  (`ADMIN_CANCEL_BUTTON`, `ACTIVATE_BUTTON`, `DEACTIVATE_BUTTON`,
+  `CHECK_ACCESS_BUTTON`), and two tests pin the rules: no two button constants
+  may share a label, and prose that says «دکمهٔ «…»» must quote a real label.
+- **No duplicate menus.** The admin panel is single-level; `/membership` was
+  removed in favour of the contextual «✅ بررسی دسترسی» button; `/help` is a
+  short pointer that carries the same next step instead of listing a menu.
+- **Persistent entry point.** `/start` attaches a reply keyboard with
+  «📚 ورود به کتابخانه», matched by an exact-text pattern handler so it can
+  never compete with the admin panel's catch-all message router.
+
+## 10. Delivered project structure (Phases 1–8)
 
 ```
 broca_bot/
 ├── __init__.py / __main__.py / main.py
 ├── config.py / logging_config.py / texts.py
 ├── core/telegram_client.py
-├── handlers/{start,onboarding,membership,library,admin,admin_files}.py
+├── handlers/{start,onboarding,membership,library}.py
+├── handlers/moderation.py     # ban guard for messages + callbacks
+├── handlers/{admin,admin_core,admin_categories,admin_files,admin_users,admin_stats}.py
 ├── services/{membership,onboarding,library,storage}.py
-├── services/{file_validation,admin_upload,admin_documents,category_tree}.py
+├── services/moderation.py     # read-side ban gate
+├── services/{file_validation,admin_upload,category_tree}.py
+├── services/{admin_common,admin_categories,admin_documents,admin_users,admin_stats,admin_audit}.py
 ├── repositories/
 │   ├── database.py / schema.py / models.py / errors.py
 │   ├── users.py / categories.py / documents.py
@@ -216,7 +338,8 @@ broca_bot/
 │   └── __init__.py          # Repositories container / factory
 ├── keyboards/{user,library,admin}.py
 └── utils/{env_file,paths,single_instance,timestamps}.py
-tests/                       # 290 tests, no network
+tests/                       # 473 tests, no network
+docs/ADMIN.md                # operator manual for the Telegram admin panel
 requirements.txt / requirements-dev.txt / pyproject.toml
 .env.example / .gitignore / Procfile / README.md / docs/PLAN.md
 ```
@@ -234,8 +357,10 @@ requirements.txt / requirements-dev.txt / pyproject.toml
 | **3** | Membership gating + student self-declaration + access policy | ✅ done |
 | **4** | Library browsing & document delivery + download stats | ✅ done |
 | **5** | Admin document upload & file management | ✅ done |
-| **5+** | Admin category management, user administration, statistics | next |
-| **6** | Deployment hardening: systemd/restart fallback, backups, final audit | planned |
+| **6** | Telegram admin panel: categories, documents, users, stats, audit | ✅ done |
+| **7** | User moderation (search, profiles, ban/unban) + SQL statistics, activity feed, pagination | ✅ done |
+| **8** | Integrated UX: one Persian flow, navigation rules, delivery re-validation, anti-replay | ✅ done |
+| **9** | Deployment hardening: systemd/restart fallback, backups, final audit | planned |
 
 Out of scope unless requested: payments, real identity verification, non-SQLite
 stores, web UI, languages beyond Persian.

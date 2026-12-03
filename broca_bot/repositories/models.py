@@ -146,3 +146,33 @@ class AdminAction:
             details=row["details"],
             created_at=row["created_at"],
         )
+
+
+@dataclass(frozen=True)
+class UserNote:
+    """A free-text administrator note attached to a user."""
+
+    user_id: int
+    note: str
+    updated_by: int
+    updated_at: str
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> UserNote:
+        return cls(
+            user_id=row["user_id"],
+            note=row["note"],
+            updated_by=row["updated_by"],
+            updated_at=row["updated_at"],
+        )
+
+
+@dataclass(frozen=True)
+class CategorySummary:
+    """Aggregates an admin needs before deactivating/deleting a category."""
+
+    category: Category
+    doc_total: int  # documents directly in this category (active + inactive)
+    doc_active: int
+    children_total: int  # direct child categories (active + inactive)
+

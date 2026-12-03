@@ -8,12 +8,19 @@ Linux sandbox with a single runtime dependency.
 - Required channel: [@BrocaMed](https://t.me/BrocaMed)
 - Student status is **self-declared**, never official identity verification.
 - Implementation plan & roadmap: [docs/PLAN.md](docs/PLAN.md)
+- **Admin panel manual: [docs/ADMIN.md](docs/ADMIN.md)**
 
-**Status: Phase 5 complete** — foundation, bot skeleton, SQLite data layer,
+**Status: Phase 8 complete** — foundation, bot skeleton, SQLite data layer,
 user onboarding (registration, mandatory channel membership, self-declared
-student status), the full library browsing & document-delivery system, and
-admin **document upload & file management** (validated uploads, persistent
-storage, editing, soft deletion, and explicit permanent deletion).
+student status), the full library browsing & document-delivery system, admin
+**document upload & file management**, the complete **Telegram admin panel**
+(category management, document governance, user administration, statistics, and
+an auditable action log), **user moderation with SQL-backed statistics** (bans
+enforced on every message and callback path, profiles with ban metadata, and
+aggregate dashboards that never load a table into Python), and a **unified end
+user experience**: one Persian flow from `/start` to a delivered file, one
+button vocabulary, no duplicate menus, and delivery validated against the
+database immediately before the file is sent.
 
 ## What works
 
@@ -22,7 +29,9 @@ storage, editing, soft deletion, and explicit permanent deletion).
 - Telethon bot client with a persistent session stored outside the repository.
 - Clean startup, `SIGINT`/`SIGTERM` handling, graceful shutdown.
 - Cross-process single-instance lock; structured JSON logging (`Asia/Tehran`).
-- Minimal handlers: `/start`, `/help`, `/membership`, `/library`, `/admin`.
+- Minimal handlers: `/start`, `/help`, `/library`, `/admin` (plus the persistent
+  «📚 ورود به کتابخانه» reply button; access re-checks are an inline button, not a
+  separate command).
 - `--check` mode to validate configuration without connecting to Telegram.
 
 **Phase 2 — SQLite data layer**
@@ -90,8 +99,98 @@ storage, editing, soft deletion, and explicit permanent deletion).
   records the download, and increments the counter; missing/zero-byte files are
   handled gracefully.
 
-Not implemented yet: admin category management, user administration, statistics,
-and deployment hardening/backups.
+**Phase 6 — the complete Telegram admin panel**
+- **No web dashboard.** Every administrative workflow lives in Telegram under
+  `/admin`; see [docs/ADMIN.md](docs/ADMIN.md) for the operator manual.
+- **Server-side authorization.** Each admin callback *and* free-text message is
+  checked against `ADMIN_IDS` before anything runs, and again inside every
+  service. Forged callbacks, forged IDs, unknown actions, and malformed
+  arguments (`broca:adm:cat:abc`) are rejected; nothing changes. Hiding buttons
+  is never the security boundary.
+- **Main menu:** مدیریت کاربران / مدیریت دسته‌بندی‌ها / مدیریت جزوات و فایل‌ها /
+  مدیریت محتوا / آمار / بازگشت — plus the audit log and every back/cancel path.
+- **Category management:** create (root or nested under any active parent),
+  rename, describe, reorder, move (cycle-safe, subtree hidden from the picker),
+  deactivate (confirmed; documents preserved), and hard delete **only** for
+  empty subtrees — a category containing documents can never be deleted, even
+  with a forged confirmation.
+- **Document management:** upload (Phase 5 flow), filterable/paginated browser
+  (all / active / inactive / missing-file), title & description search, a
+  restore queue for deactivated files, metadata edits (title, description,
+  category, material type, access level), download counts, soft deactivate /
+  restore, and permanent delete behind an explicit confirmation.
+- **User management:** search by numeric Telegram ID or username, profile
+  (student status, registration date, last activity, ban status), manual student
+  override (still self-declared, recorded as such), ban/unban with optional
+  reason and confirmation, and a free-text admin note per user.
+- **Statistics:** users, documents (by state/access/size), categories, downloads
+  (24 h / 7 d / 30 d / all time), top files, storage, and audit count — all
+  derived from the same rows the library serves.
+- **Audit trail:** every mutation is appended to `admin_actions` and rendered in
+  a paginated Persian log; action names are stable and also queryable in SQL.
+- **Maintainable state:** one shared `PromptManager` (per-admin, tagged, 30-min
+  TTL, cleared on navigation) for all multi-step text prompts and one
+  declarative `AdminRouter` for dispatch — no duplicated handler logic. All
+  echoed text is HTML-escaped before rendering.
+
+**Phase 7 — moderation & statistics**
+- **Bans block everything.** A ban is checked server-side *before* any feature
+  code runs, on both transports: `/start`, `/help`, `/library`,
+  every library callback (navigation *and* delivery) and the onboarding
+  callbacks. The user sees a Persian ban screen with the stored reason and date.
+  Unbanning restores access on the very next interaction — there is no cached
+  client state to clear.
+- **Ban metadata & accountability.** `is_banned`, `ban_reason` and `banned_at`
+  are written together, and every ban/unban records the acting administrator in
+  the audit log (`admin_actions`).
+- **Profiles** show Telegram ID, username, name, self-declared student status,
+  registration date, last activity, download count, ban status with reason and
+  date, and the admin note.
+- **Statistics are SQL aggregates.** Every figure — total/active users
+  (today/week/month), banned, students vs others, active documents, categories,
+  total downloads, documents by category, most-downloaded documents, a 7-day
+  download series — comes from `COUNT`/`SUM`/`GROUP BY` queries. A test
+  instruments the connection and fails if the statistics path pulls whole
+  tables into Python.
+- **Activity feed** — recent registrations, recent downloads (joined with the
+  document title and reader) and recent administrative actions, paginated.
+- **Paginated search** — an exact ID/username match opens the profile directly;
+  a substring query returns a counted, paginated list whose query survives
+  opening a result and paging back.
+
+**Phase 8 — the integrated experience**
+- **One flow, end to end:** `/start` → ban check → channel membership →
+  student status → library → category → term → subject → file → delivery, in
+  Persian with consistent buttons.
+- **Delivery is re-validated at send time.** Immediately before a file is sent,
+  the bot re-reads ban state, live membership, student status, the document's
+  active flag, **its category chain (itself and every ancestor)** and the access
+  level. A withdrawn file, a hidden branch, a revoked student status, a lost
+  membership or a new ban all stop delivery even from a keyboard rendered
+  moments earlier.
+- **Anti-replay.** A press claims a per-user, per-document slot; repeats inside
+  a short cooldown (double taps, held fingers, replayed callbacks) are refused
+  and never inflate download counts. A failed send releases the slot so a
+  legitimate retry is not punished.
+- **Navigation rules.** Every nested screen has «🔙 بازگشت» and «🏠 خانه»; the
+  home screen has neither (nothing is above it). Long category lists and
+  document lists are paginated independently.
+- **No duplicate menus.** The admin panel is a single level (the extra
+  «مدیریت محتوا» list that only relinked to other sections is gone), button
+  labels are unique (enforced by a test), and copy that names a button must use
+  its exact label (also enforced by a test).
+- **Clear empty states** for an empty library, an empty category, no search
+  results, and no activity.
+- **Expired/stale callbacks** answer visibly with one press back to the top
+  instead of silently failing.
+- **Text rendering is escaped and parsed by the same rule.** Every outbound
+  message goes through one sender (`handlers/rendering.py`) that escapes `<`,
+  `>` and `&` and sets `parse_mode="html"` in the same call, so a category named
+  «A & B» or a description containing `<` reaches the user verbatim — never as
+  `&amp;` and never silently dropped. Callback popups stay unescaped because
+  Telegram shows them literally.
+
+Not implemented yet: deployment hardening/backups (Phase 9).
 
 > **Telegram setup:** add the bot as an **administrator of @BrocaMed** so it can
 > verify membership. No extra admin permissions (posting, deleting, etc.) are
@@ -105,9 +204,11 @@ Broca-lib/
 │   ├── __init__.py  __main__.py  main.py
 │   ├── config.py  logging_config.py  texts.py
 │   ├── core/telegram_client.py
-│   ├── handlers/{start,onboarding,membership,library,admin,admin_files}.py
+│   ├── handlers/{start,onboarding,membership,library}.py
+│   ├── handlers/{admin,admin_core,admin_categories,admin_files,admin_users,admin_stats}.py
 │   ├── services/{membership,onboarding,library,storage}.py
-│   ├── services/{file_validation,admin_upload,admin_documents,category_tree}.py
+│   ├── services/{file_validation,admin_upload,category_tree}.py
+│   ├── services/{admin_common,admin_categories,admin_documents,admin_users,admin_stats,admin_audit}.py
 │   ├── repositories/
 │   │   ├── database.py         # engine: connections, WAL, transactions, init
 │   │   ├── schema.py           # idempotent DDL + schema version
@@ -118,8 +219,8 @@ Broca-lib/
 │   │   └── __init__.py         # Repositories container / factory
 │   ├── keyboards/{user,library,admin}.py
 │   └── utils/{env_file,paths,single_instance,timestamps}.py
-├── tests/                      # 290 tests, no network
-├── docs/PLAN.md
+├── tests/                      # 473 tests, no network
+├── docs/PLAN.md  docs/ADMIN.md
 ├── requirements.txt  requirements-dev.txt  pyproject.toml
 ├── .env.example  .gitignore  Procfile
 ```
@@ -185,7 +286,9 @@ On startup the database schema is created automatically if missing. Stop with
   `asyncio.to_thread` so the event loop is never blocked.
 - **Repositories**: `Users`, `Categories`, `Documents`, `Downloads`,
   `AdminActions`, `BotSettings`. All SQL is parameterized; business rules live
-  here, not in Telegram handlers.
+  here, not in Telegram handlers. **Schema v3** adds `user_notes` (one admin
+  note per user) and audit/listing indexes via a non-destructive in-place
+  migration.
 - **Access levels**: `public` (everyone) and `isfahan_students` (self-declared
   students). `Documents.list_accessible(...)` enforces the filter for listings,
   and `LibraryService.request_document(...)` re-validates access server-side on
@@ -221,7 +324,7 @@ $BROCA_DATA_DIR/              # recommended production root: /var/lib/broca
 ## Testing & linting
 
 ```bash
-python -m pytest -q           # 290 tests, no network required
+python -m pytest -q           # 473 tests, no network required
 ruff check broca_bot tests
 ```
 

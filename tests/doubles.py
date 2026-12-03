@@ -102,17 +102,25 @@ class FakeEvent:
         self.text = text
         self.message = message if message is not None else SimpleNamespace(document=None, file=None)
         self.replies: list[tuple[str, object]] = []
+        self.reply_markups: list[object] = []
+        self.parse_modes: list[object] = []
         self.answers: list[object] = []
         self.edits: list[tuple[str, object]] = []
 
-    async def reply(self, text: str, buttons=None) -> None:
+    async def reply(
+        self, text: str, buttons=None, reply_markup=None, parse_mode=None
+    ) -> None:
         self.replies.append((text, buttons))
+        self.parse_modes.append(parse_mode)
+        if reply_markup is not None:
+            self.reply_markups.append(reply_markup)
 
     async def answer(self, *args, **kwargs) -> None:
         self.answers.append((args, kwargs))
 
-    async def edit(self, text: str, buttons=None) -> None:
+    async def edit(self, text: str, buttons=None, parse_mode=None) -> None:
         self.edits.append((text, buttons))
+        self.parse_modes.append(parse_mode)
 
 
 class FakeCallbackEvent(events.CallbackQuery.Event):
@@ -128,18 +136,21 @@ class FakeCallbackEvent(events.CallbackQuery.Event):
         self.replies: list[tuple[str, object]] = []
         self.answers: list[tuple] = []
         self.edits: list[tuple[str, object]] = []
+        self.parse_modes: list[object] = []
         self.edit_error: Exception | None = None
 
-    async def reply(self, text: str, buttons=None) -> None:
+    async def reply(self, text: str, buttons=None, parse_mode=None, **kwargs) -> None:
         self.replies.append((text, buttons))
+        self.parse_modes.append(parse_mode)
 
     async def answer(self, *args, **kwargs) -> None:
         self.answers.append((args, kwargs))
 
-    async def edit(self, text: str, buttons=None) -> None:
+    async def edit(self, text: str, buttons=None, parse_mode=None) -> None:
         if self.edit_error is not None:
             raise self.edit_error
         self.edits.append((text, buttons))
+        self.parse_modes.append(parse_mode)
 
 
 class FakeMembership:
