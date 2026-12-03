@@ -22,6 +22,7 @@ DEFAULT_CHANNEL_USERNAME = "@BrocaMed"
 DEFAULT_DATA_DIR = "~/broca-data"
 DEFAULT_TIMEZONE = "Asia/Tehran"
 DEFAULT_LOG_LEVEL = "INFO"
+DEFAULT_MAX_UPLOAD_MB = 50
 
 _VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 _CHANNEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,30}[A-Za-z0-9]$")
@@ -54,6 +55,7 @@ class Settings:
     data_dir: Path
     app_timezone: ZoneInfo
     log_level: str = DEFAULT_LOG_LEVEL
+    max_upload_size_bytes: int = DEFAULT_MAX_UPLOAD_MB * 1024 * 1024
 
     @property
     def sessions_dir(self) -> Path:
@@ -197,6 +199,17 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     if log_level not in _VALID_LOG_LEVELS:
         errors.append(f"LOG_LEVEL must be one of {sorted(_VALID_LOG_LEVELS)}, got {log_level!r}.")
 
+    max_upload_mb = DEFAULT_MAX_UPLOAD_MB
+    raw_max_upload = (env.get("BROCA_MAX_UPLOAD_MB") or "").strip()
+    if raw_max_upload:
+        if not raw_max_upload.isdigit() or int(raw_max_upload) <= 0:
+            errors.append(
+                "BROCA_MAX_UPLOAD_MB must be a positive integer (megabytes), "
+                f"got {raw_max_upload!r}."
+            )
+        else:
+            max_upload_mb = int(raw_max_upload)
+
     if errors:
         raise ConfigError("Invalid configuration:\n  - " + "\n  - ".join(errors))
 
@@ -210,4 +223,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         data_dir=data_dir,
         app_timezone=app_timezone,
         log_level=log_level,
+        max_upload_size_bytes=max_upload_mb * 1024 * 1024,
     )

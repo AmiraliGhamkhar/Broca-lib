@@ -143,3 +143,19 @@ def test_data_dir_expanduser(valid_env, tmp_path, monkeypatch):
     settings = load_settings(valid_env(BROCA_DATA_DIR="~/my-broca"))
     assert settings.data_dir == (tmp_path / "my-broca").resolve()
     assert isinstance(settings.data_dir, Path)
+
+
+def test_default_max_upload_size(valid_env):
+    settings = load_settings(valid_env())
+    assert settings.max_upload_size_bytes == 50 * 1024 * 1024
+
+
+def test_custom_max_upload_size(valid_env):
+    settings = load_settings(valid_env(BROCA_MAX_UPLOAD_MB="25"))
+    assert settings.max_upload_size_bytes == 25 * 1024 * 1024
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "abc", "1.5"])
+def test_invalid_max_upload_size(valid_env, value):
+    with pytest.raises(ConfigError):
+        load_settings(valid_env(BROCA_MAX_UPLOAD_MB=value))

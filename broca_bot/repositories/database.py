@@ -72,12 +72,30 @@ class Database:
             conn.close()
 
     def initialize(self) -> None:
-        """Create the schema on a fresh database; safe to re-run (idempotent)."""
+        """Create the schema on a fresh database; safe to re-run (idempotent).
+
+        Existing databases are migrated forward in place (additive, non-destructive)
+        before ``user_version`` is stamped to ``SCHEMA_VERSION``.
+        """
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA_SQL)
+            self._migrate(conn)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        """Apply additive migrations for databases created at an older version."""
+        version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        if version < 2:
+            # v2: documents.content_hash for duplicate detection.
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(documents)")}
+            if "content_hash" not in columns:
+                conn.execute("ALTER TABLE documents ADD COLUMN content_hash TEXT")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_documents_hash ON documents(content_hash)"
+            )
 
     def schema_version(self) -> int:
         with self.connection() as conn:

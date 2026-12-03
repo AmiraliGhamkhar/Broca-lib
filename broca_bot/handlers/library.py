@@ -76,8 +76,8 @@ def register(
 
         document = request.document
         path = storage.resolve(document.stored_file_path)
-        if path is None:
-            logger.error("document id=%s has no resolvable stored file", document.id)
+        if path is None or path.stat().st_size == 0:
+            logger.error("document id=%s has no usable stored file", document.id)
             await event.answer(texts.LIBRARY_DOC_NOT_AVAILABLE, alert=True)
             return
         try:

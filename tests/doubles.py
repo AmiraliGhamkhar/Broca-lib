@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 
 from telethon import events
@@ -23,6 +24,9 @@ class FakeClient:
         self.me = SimpleNamespace(id=111, username="broca_test_bot")
         self.sent_files: list[dict] = []
         self.send_file_error: Exception | None = None
+        self.download_content: bytes = b"%PDF-1.4 test content\n"
+        self.download_error: Exception | None = None
+        self.downloads: list[dict] = []
         self._disconnected: asyncio.Future | None = None
 
     @property
@@ -66,6 +70,17 @@ class FakeClient:
         )
         return SimpleNamespace(id=len(self.sent_files))
 
+    async def download_media(self, message, file=None, **kwargs):
+        self.downloads.append({"message": message, "file": file})
+        if self.download_error is not None:
+            raise self.download_error
+        if file is not None:
+            path = Path(file)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(self.download_content)
+            return str(path)
+        return self.download_content
+
 
 class FakeEvent:
     """Captures replies/answers instead of sending them to Telegram."""
@@ -77,11 +92,15 @@ class FakeEvent:
         username: str | None = None,
         first_name: str | None = None,
         last_name: str | None = None,
+        text: str = "",
+        message: object | None = None,
     ) -> None:
         self.sender_id = sender_id
         self.sender = SimpleNamespace(
             username=username, first_name=first_name, last_name=last_name
         )
+        self.text = text
+        self.message = message if message is not None else SimpleNamespace(document=None, file=None)
         self.replies: list[tuple[str, object]] = []
         self.answers: list[object] = []
         self.edits: list[tuple[str, object]] = []
@@ -133,6 +152,22 @@ class FakeMembership:
     async def check(self, user_id: int) -> MembershipResult:
         self.calls.append(user_id)
         return self.result
+
+
+def make_file_message(name: str, mime_type: str | None, size: int) -> SimpleNamespace:
+    """A NewMessage-like ``message`` carrying a document (for upload tests)."""
+    return SimpleNamespace(
+        document=SimpleNamespace(),
+        file=SimpleNamespace(name=name, mime_type=mime_type, size=size),
+    )
+
+
+def find_admin_router(client: FakeClient):
+    """The incoming NewMessage handler with no command pattern (admin router)."""
+    for callback, builder in client.handlers:
+        if isinstance(builder, events.NewMessage) and builder.pattern is None:
+            return callback
+    raise AssertionError("no admin message router registered")
 
 
 def find_message_handler(client: FakeClient, command: str):

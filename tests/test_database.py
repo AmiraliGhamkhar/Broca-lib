@@ -39,7 +39,7 @@ def test_busy_timeout_set(db):
 
 
 def test_schema_version(db):
-    assert db.schema_version() == 1
+    assert db.schema_version() == 2
 
 
 def test_initialize_is_idempotent_and_preserves_data(tmp_path):
@@ -51,7 +51,51 @@ def test_initialize_is_idempotent_and_preserves_data(tmp_path):
 
     database.initialize()  # re-run must not drop data or raise
     assert repos.users.get_by_telegram_id(111) is not None
-    assert database.schema_version() == 1
+    assert database.schema_version() == 2
+
+
+def test_migration_v1_to_v2_adds_content_hash(tmp_path):
+    """An existing v1 database gains documents.content_hash without data loss."""
+    import sqlite3
+
+    path = tmp_path / "legacy.sqlite3"
+    conn = sqlite3.connect(str(path))
+    conn.executescript(
+        """
+        CREATE TABLE categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+            description TEXT, parent_id INTEGER, sort_order INTEGER NOT NULL DEFAULT 0,
+            is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT,
+            file_name TEXT NOT NULL, stored_file_path TEXT NOT NULL, file_extension TEXT,
+            mime_type TEXT, file_size INTEGER NOT NULL DEFAULT 0,
+            category_id INTEGER NOT NULL, material_type TEXT NOT NULL DEFAULT 'other',
+            access_level TEXT NOT NULL DEFAULT 'isfahan_students', uploader_admin_id INTEGER,
+            download_count INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        INSERT INTO categories (name, created_at, updated_at) VALUES ('c', 't', 't');
+        INSERT INTO documents (title, file_name, stored_file_path, category_id, created_at,
+            updated_at) VALUES ('old', 'old.pdf', 'old.pdf', 1, 't', 't');
+        PRAGMA user_version = 1;
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    database = Database(path)
+    database.initialize()
+    assert database.schema_version() == 2
+    repos = create_repositories(database)
+    document = repos.documents.get_by_id(1)
+    assert document is not None and document.title == "old"
+    assert document.content_hash is None
+    with database.connection() as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(documents)")}
+    assert "content_hash" in columns
 
 
 def test_fresh_install_works_without_manual_sql(tmp_path):

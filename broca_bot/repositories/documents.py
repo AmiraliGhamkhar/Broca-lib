@@ -29,6 +29,7 @@ class DocumentsRepository:
         file_extension: str | None = None,
         mime_type: str | None = None,
         file_size: int = 0,
+        content_hash: str | None = None,
         material_type: str = "other",
         access_level: str = "isfahan_students",
         uploader_admin_id: int | None = None,
@@ -39,17 +40,27 @@ class DocumentsRepository:
                 """
                 INSERT INTO documents
                     (title, description, file_name, stored_file_path, file_extension,
-                     mime_type, file_size, category_id, material_type, access_level,
-                     uploader_admin_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     mime_type, file_size, content_hash, category_id, material_type,
+                     access_level, uploader_admin_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     title, description, file_name, stored_file_path, file_extension,
-                    mime_type, file_size, category_id, material_type, access_level,
-                    uploader_admin_id, now, now,
+                    mime_type, file_size, content_hash, category_id, material_type,
+                    access_level, uploader_admin_id, now, now,
                 ),
             )
             return self._get(conn, cursor.lastrowid)
+
+    @wrap_db_errors
+    def get_by_hash(self, content_hash: str) -> Document | None:
+        """First document (active or not) stored with this exact content hash."""
+        with self._db.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM documents WHERE content_hash = ? ORDER BY id LIMIT 1",
+                (content_hash,),
+            ).fetchone()
+            return Document.from_row(row) if row else None
 
     @wrap_db_errors
     def get_by_id(self, document_id: int) -> Document | None:

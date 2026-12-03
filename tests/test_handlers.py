@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from broca_bot import texts
-from broca_bot.handlers import admin, register_handlers
+from broca_bot.handlers import register_handlers
 from broca_bot.services.membership import MembershipResult, MembershipStatus
 from broca_bot.services.onboarding import OnboardingService
 from tests.doubles import (
@@ -118,17 +118,17 @@ async def test_library_ready_shows_access_level(wired, repos):
     assert texts.LIBRARY_ACCESS_FULL in text
 
 
-async def test_admin_panel_accessible_without_onboarding(settings):
-    client = FakeClient()
-    admin.register(client, settings)
+async def test_admin_panel_accessible_without_onboarding(wired):
+    client, _membership, _service = wired
     event = FakeEvent(sender_id=6094930586)  # configured admin, never onboarded
     await find_message_handler(client, "/admin")(event)
-    assert "وضعیت کتابخانه" in event.replies[0][0]
+    text, buttons = event.replies[0]
+    assert "پنل مدیریت" in text
+    assert buttons is not None  # file-management entry button
 
 
-async def test_admin_panel_denied_for_non_admin(settings):
-    client = FakeClient()
-    admin.register(client, settings)
+async def test_admin_panel_denied_for_non_admin(wired):
+    client, _membership, _service = wired
     event = FakeEvent(sender_id=999)
     await find_message_handler(client, "/admin")(event)
     assert event.replies[0][0] == texts.ADMIN_ONLY

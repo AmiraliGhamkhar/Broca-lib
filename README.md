@@ -9,10 +9,11 @@ Linux sandbox with a single runtime dependency.
 - Student status is **self-declared**, never official identity verification.
 - Implementation plan & roadmap: [docs/PLAN.md](docs/PLAN.md)
 
-**Status: Phase 4 complete** — foundation, bot skeleton, SQLite data layer,
+**Status: Phase 5 complete** — foundation, bot skeleton, SQLite data layer,
 user onboarding (registration, mandatory channel membership, self-declared
-student status), and the full library browsing & document-delivery system.
-Admin management workflows arrive next.
+student status), the full library browsing & document-delivery system, and
+admin **document upload & file management** (validated uploads, persistent
+storage, editing, soft deletion, and explicit permanent deletion).
 
 ## What works
 
@@ -65,8 +66,32 @@ Admin management workflows arrive next.
   Internal storage paths/identifiers are never shown to users. Each successful
   delivery is recorded through `Downloads.record_download`.
 
-Not implemented yet: full admin tools (document/category management, uploads,
-user administration, statistics).
+**Phase 5 — admin document upload & file management**
+- Guided upload workflow: **پنل مدیریت → مدیریت فایل‌ها → افزودن فایل → انتخاب
+  دسته‌بندی → ارسال فایل → تعیین عنوان → توضیحات اختیاری → انتخاب نوع محتوا →
+  انتخاب سطح دسترسی → تأیید نهایی → ذخیره**.
+- **Telethon-native storage** (no Bot API `file_id` reliance): the uploaded file is
+  downloaded from Telegram, validated, given a unique opaque name, and saved under
+  `BROCA_DATA_DIR/documents/`; only the **relative** path is stored in SQLite.
+  Staging happens in `temporary/` and the file is moved into place **atomically**
+  (`os.replace`) on confirmation — temporary files are never permanent storage.
+- **Validation**: extension whitelist (PDF, DOC, DOCX, PPT, PPTX, TXT — extensible
+  via a format registry), MIME checks, **content sniffing** (magic bytes reject a
+  renamed executable), configurable size limit (`BROCA_MAX_UPLOAD_MB`), safe
+  filename handling, path-traversal protection, **duplicate detection** (SHA-256
+  content hash), and disk-space error handling.
+- **Access levels**: `public` (عمومی) and `isfahan_students` (ویژه دانشجویان علوم
+  پزشکی اصفهان). **Material types**: جزوه اصلی / کتاب / خلاصه / مرورنامه / سایر.
+- **Management**: edit title/description, change category/material type/access
+  level, deactivate/reactivate (**soft delete by default**), and **permanent
+  deletion only on explicit confirmation** (removes the database row and the file).
+  Every mutation is recorded in the admin audit log.
+- Delivery revalidates authorization, reads the stored file, sends it via Telethon,
+  records the download, and increments the counter; missing/zero-byte files are
+  handled gracefully.
+
+Not implemented yet: admin category management, user administration, statistics,
+and deployment hardening/backups.
 
 > **Telegram setup:** add the bot as an **administrator of @BrocaMed** so it can
 > verify membership. No extra admin permissions (posting, deleting, etc.) are
@@ -80,8 +105,9 @@ Broca-lib/
 │   ├── __init__.py  __main__.py  main.py
 │   ├── config.py  logging_config.py  texts.py
 │   ├── core/telegram_client.py
-│   ├── handlers/{start,onboarding,membership,library,admin}.py
+│   ├── handlers/{start,onboarding,membership,library,admin,admin_files}.py
 │   ├── services/{membership,onboarding,library,storage}.py
+│   ├── services/{file_validation,admin_upload,admin_documents,category_tree}.py
 │   ├── repositories/
 │   │   ├── database.py         # engine: connections, WAL, transactions, init
 │   │   ├── schema.py           # idempotent DDL + schema version
@@ -90,9 +116,9 @@ Broca-lib/
 │   │   ├── users.py  categories.py  documents.py
 │   │   ├── downloads.py  admin_actions.py  bot_settings.py
 │   │   └── __init__.py         # Repositories container / factory
-│   ├── keyboards/{user,library}.py
+│   ├── keyboards/{user,library,admin}.py
 │   └── utils/{env_file,paths,single_instance,timestamps}.py
-├── tests/                      # 198 tests, no network
+├── tests/                      # 290 tests, no network
 ├── docs/PLAN.md
 ├── requirements.txt  requirements-dev.txt  pyproject.toml
 ├── .env.example  .gitignore  Procfile
@@ -134,6 +160,7 @@ commit a real `.env` file.
 | `BROCA_DATA_DIR` | no | `~/broca-data` | Persistent root; must be outside the checkout |
 | `APP_TIMEZONE` | no | `Asia/Tehran` | IANA timezone for log timestamps |
 | `LOG_LEVEL` | no | `INFO` | DEBUG / INFO / WARNING / ERROR / CRITICAL |
+| `BROCA_MAX_UPLOAD_MB` | no | `50` | Maximum uploaded document size (MB) |
 
 For production, set `BROCA_DATA_DIR=/var/lib/broca` (the recommended location).
 
@@ -167,6 +194,13 @@ On startup the database schema is created automatically if missing. Stop with
 - **Material types**: `lecture_notes`, `book`, `summary`, `review`, `other`.
 - **Download tracking**: `Downloads.record_download(...)` inserts a log row and
   increments the document counter in a single atomic transaction.
+- **Uploads & storage**: `AdminUploadService` runs the upload state machine;
+  `file_validation` enforces extension/MIME/content/size rules and computes a
+  SHA-256 `content_hash` for duplicate detection; `DocumentStorage` stages files in
+  `temporary/` and commits them atomically into `documents/` with opaque names.
+  `AdminDocumentService` handles editing, soft deletion (deactivate), and explicit
+  permanent deletion (row + file). Schema v2 adds `documents.content_hash` via a
+  non-destructive in-place migration.
 
 ## Persistent data layout
 
@@ -187,7 +221,7 @@ $BROCA_DATA_DIR/              # recommended production root: /var/lib/broca
 ## Testing & linting
 
 ```bash
-python -m pytest -q           # 198 tests, no network required
+python -m pytest -q           # 290 tests, no network required
 ruff check broca_bot tests
 ```
 
@@ -199,7 +233,12 @@ student-answer callbacks, admin bypass, and the library gate. Library tests cove
 dynamic category navigation, subtree document counts, access-filtered listings,
 pagination, safe file resolution (path traversal rejected), document delivery and
 download recording, and bypass attempts (forged IDs, inactive/restricted files,
-banned/non-member/unverifiable users, and post-downgrade access).
+banned/non-member/unverifiable users, and post-downgrade access). Admin tests cover
+the upload state machine (validation failures, duplicate rejection, atomic
+persistence), file validation (magic-byte sniffing, renamed executables, size
+limits), storage (atomic commit, traversal-safe deletion, disk-full errors),
+document management (edits, soft/permanent deletion), the v1→v2 migration, and the
+handler workflow end-to-end including non-admin rejection and forged IDs.
 
 ## Roadmap
 
@@ -210,5 +249,6 @@ banned/non-member/unverifiable users, and post-downgrade access).
 | 2 | SQLite database layer & repositories | ✅ done |
 | 3 | Membership gating + student self-declaration + access policy | ✅ done |
 | 4 | Library browsing & document delivery + download stats | ✅ done |
-| 5 | Admin tools (documents, categories, users, statistics) | next |
+| 5 | Admin document upload & file management | ✅ done |
+| 5+ | Admin category management, user administration, statistics | next |
 | 6 | Deployment hardening & backups | planned |

@@ -7,7 +7,7 @@ on a fresh installation and is safe to re-run. ``SCHEMA_VERSION`` is stored in
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS users (
@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS documents (
     file_extension    TEXT,
     mime_type         TEXT,
     file_size         INTEGER NOT NULL DEFAULT 0,
+    content_hash      TEXT,
     category_id       INTEGER NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
     material_type     TEXT NOT NULL DEFAULT 'other'
                       CHECK (material_type IN
@@ -88,6 +89,7 @@ CREATE INDEX IF NOT EXISTS idx_categories_active   ON categories(is_active);
 CREATE INDEX IF NOT EXISTS idx_documents_category  ON documents(category_id);
 CREATE INDEX IF NOT EXISTS idx_documents_access    ON documents(is_active, access_level);
 CREATE INDEX IF NOT EXISTS idx_documents_type      ON documents(material_type);
+-- idx_documents_hash is created in Database._migrate (after content_hash exists).
 CREATE INDEX IF NOT EXISTS idx_downloads_user      ON downloads(user_id);
 CREATE INDEX IF NOT EXISTS idx_downloads_document  ON downloads(document_id);
 CREATE INDEX IF NOT EXISTS idx_downloads_time      ON downloads(downloaded_at);

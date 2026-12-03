@@ -77,6 +77,7 @@ class Document:
     file_extension: str | None
     mime_type: str | None
     file_size: int
+    content_hash: str | None
     category_id: int
     material_type: str
     access_level: str
@@ -97,6 +98,7 @@ class Document:
             file_extension=row["file_extension"],
             mime_type=row["mime_type"],
             file_size=row["file_size"],
+            content_hash=row["content_hash"],
             category_id=row["category_id"],
             material_type=row["material_type"],
             access_level=row["access_level"],

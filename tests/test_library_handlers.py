@@ -250,6 +250,20 @@ async def test_delivery_forged_document_id(wired, repos):
     assert any(texts.LIBRARY_DOC_NOT_AVAILABLE in args for args, _kw in event.answers)
 
 
+async def test_delivery_zero_byte_file_not_available(wired, repos, settings):
+    client, _ = wired
+    ids = seed(repos)
+    make_user(repos, 42, student=True)
+    path = settings.documents_dir / "anatomy/pub.pdf"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")  # corrupted / empty file
+    data = f"broca:lib:doc:{ids['pub'].id}".encode()
+    event = FakeCallbackEvent(sender_id=42, data=data)
+    await find_callback_handler(client, data)(event)
+    assert client.sent_files == []
+    assert any(texts.LIBRARY_DOC_NOT_AVAILABLE in args for args, _kw in event.answers)
+
+
 async def test_delivery_missing_stored_file(wired, repos):
     client, _ = wired
     ids = seed(repos)

@@ -1,9 +1,9 @@
 # Broca Library — Technical Implementation Plan
 
-Phased delivery. **Phases 0–4 are complete** (plan; foundation + bot skeleton;
+Phased delivery. **Phases 0–5 are complete** (plan; foundation + bot skeleton;
 SQLite data layer; user onboarding + membership + student status; library
-browsing & document delivery). Each phase is implemented, tested, and reported
-independently.
+browsing & document delivery; admin document upload & file management). Each
+phase is implemented, tested, and reported independently.
 
 > **Revision after Phase 1:** per the Phase 1 request, the package is named
 > `broca_bot`, environment variables use the exact names specified
@@ -99,18 +99,20 @@ $BROCA_DATA_DIR/                  # default ~/broca-data; production: /var/lib/b
 - Document files (later phases) get generated safe names; original filename is
   metadata; no user input reaches a path, so traversal is impossible.
 
-## 6. Database schema (Phase 2 — delivered)
+## 6. Database schema (Phases 2 & 5 — delivered)
 
 Implemented in `broca_bot/repositories/` (stdlib `sqlite3`, no ORM). Idempotent
-DDL in `schema.py`, versioned with `PRAGMA user_version`; foreign keys ON, WAL
-journal, `busy_timeout`; all SQL parameterized. Six tables:
+DDL in `schema.py`, versioned with `PRAGMA user_version` (currently **2**); foreign
+keys ON, WAL journal, `busy_timeout`; all SQL parameterized. Additive migrations
+run in `Database.initialize` (v2 adds `documents.content_hash`). Six tables:
 
 - `users` — `telegram_id` unique; self-declared `is_isfahan_student`
   (NULL = unknown / 1 = student / 0 = other); ban fields; timestamps.
 - `categories` — adjacency list via `parent_id`; cycle/self-parent guards.
 - `documents` — `material_type` (lecture_notes/book/summary/review/other),
   `access_level` (public/isfahan_students), relative `stored_file_path`,
-  `download_count`, soft-delete `is_active`.
+  `content_hash` (SHA-256, duplicate detection), `download_count`, soft-delete
+  `is_active`.
 - `downloads` — append-only log; counter bumped atomically with each insert.
 - `admin_actions` — append-only audit log.
 - `bot_settings` — key/value store.
@@ -166,23 +168,55 @@ only; `services/storage.py` (`DocumentStorage`) safely resolves stored files;
   missing files. The original `file_name` is shown (never the internal path).
   Successful sends are recorded via `Downloads.record_download`.
 
-## 9. Delivered project structure (Phases 1–4)
+## 9. Document upload & file management (Phase 5 — delivered)
+
+`services/admin_upload.py` (`AdminUploadService`) runs the per-admin upload state
+machine; `services/admin_documents.py` (`AdminDocumentService`) handles listing,
+editing, (de)activation, and deletion; `services/file_validation.py` enforces
+format rules; `services/storage.py` (`DocumentStorage`) does atomic staging/commit
+and safe deletion; `handlers/admin_files.py` is the thin callback/message router.
+
+- **Workflow**: select category → send file → title → optional description →
+  material type → access level → confirm → persist. Sessions are in memory; an
+  interrupted upload is restarted, and abandoned staged files are cleaned up.
+- **Telethon-native storage**: the handler downloads the uploaded document to a
+  staging path in `temporary/`, the service validates the bytes, and on confirm the
+  file is moved atomically (`os.replace`) into `documents/` under a unique opaque
+  name. Only the relative path is stored in SQLite — no Bot API `file_id` reliance,
+  no files in the Git checkout, no temporary file used as permanent storage.
+- **Validation**: extension whitelist (PDF/DOC/DOCX/PPT/PPTX/TXT, extensible via the
+  `UPLOAD_FORMATS` registry), MIME checks, magic-byte content sniffing (rejects a
+  renamed executable), configurable size limit (`BROCA_MAX_UPLOAD_MB`), safe display
+  filenames, path-traversal protection, SHA-256 duplicate detection
+  (`documents.content_hash`), and disk-space (`ENOSPC`) error handling.
+- **Management**: edit title/description (text-input session), change category /
+  material type / access level (validated callbacks), deactivate/reactivate (soft
+  delete by default), and permanent deletion only on explicit confirmation (removes
+  row + file). All mutations are written to `admin_actions`.
+- **Authorization**: every admin callback and message re-checks `Settings.is_admin`;
+  services re-validate document/category existence and enum values server-side.
+- **Schema v2**: adds `documents.content_hash` (+ index) via a non-destructive
+  in-place migration in `Database.initialize` (legacy v1 databases are upgraded
+  automatically; existing rows are preserved).
+
+## 10. Delivered project structure (Phases 1–5)
 
 ```
 broca_bot/
 ├── __init__.py / __main__.py / main.py
 ├── config.py / logging_config.py / texts.py
 ├── core/telegram_client.py
-├── handlers/{start,onboarding,membership,library,admin}.py
+├── handlers/{start,onboarding,membership,library,admin,admin_files}.py
 ├── services/{membership,onboarding,library,storage}.py
+├── services/{file_validation,admin_upload,admin_documents,category_tree}.py
 ├── repositories/
 │   ├── database.py / schema.py / models.py / errors.py
 │   ├── users.py / categories.py / documents.py
 │   ├── downloads.py / admin_actions.py / bot_settings.py
 │   └── __init__.py          # Repositories container / factory
-├── keyboards/{user,library}.py
+├── keyboards/{user,library,admin}.py
 └── utils/{env_file,paths,single_instance,timestamps}.py
-tests/                       # 198 tests, no network
+tests/                       # 290 tests, no network
 requirements.txt / requirements-dev.txt / pyproject.toml
 .env.example / .gitignore / Procfile / README.md / docs/PLAN.md
 ```
@@ -190,7 +224,7 @@ requirements.txt / requirements-dev.txt / pyproject.toml
 `data/` and `documents/` from the reference layout are realized under
 `BROCA_DATA_DIR` outside the checkout (persistence rule), not in the repository.
 
-## 10. Phases
+## 11. Phases
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -199,13 +233,14 @@ requirements.txt / requirements-dev.txt / pyproject.toml
 | **2** | SQLite database layer: schema, connection, repositories, storage service | ✅ done |
 | **3** | Membership gating + student self-declaration + access policy | ✅ done |
 | **4** | Library browsing & document delivery + download stats | ✅ done |
-| **5** | Admin tools: documents, categories, users, statistics | next |
+| **5** | Admin document upload & file management | ✅ done |
+| **5+** | Admin category management, user administration, statistics | next |
 | **6** | Deployment hardening: systemd/restart fallback, backups, final audit | planned |
 
 Out of scope unless requested: payments, real identity verification, non-SQLite
 stores, web UI, languages beyond Persian.
 
-## 11. Deployment — Altare persistent sandbox (Phase 6)
+## 12. Deployment — Altare persistent sandbox (Phase 6)
 
 - All state in `BROCA_DATA_DIR` outside the checkout; session/DB/documents
   survive restarts and crashes.
@@ -213,7 +248,7 @@ stores, web UI, languages beyond Persian.
 - `Procfile` (`worker: python -m broca_bot`) already present for process managers.
 - Backup = copy `BROCA_DATA_DIR`.
 
-## 12. Testing strategy
+## 13. Testing strategy
 
 - `pytest` + `pytest-asyncio`; no network, no real Telegram calls.
 - Config/validation, `.env` parsing, paths, single-instance lock, logging,
@@ -225,15 +260,21 @@ stores, web UI, languages beyond Persian.
   forged IDs, banned/non-member/unverifiable users, post-downgrade access). A real
   `CallbackQuery.Event` subclass exercises the edit path; `FakeClient.send_file`
   captures deliveries.
+- Phase 5: file validation (extension/MIME/size, magic-byte sniffing, renamed
+  executables, safe names, hashing), storage (atomic commit, traversal-safe
+  deletion, disk-full errors), upload state machine (validation failures, duplicate
+  rejection, persistence, session cleanup), document management (edits, soft and
+  permanent deletion), the v1→v2 migration, and the admin handler workflow
+  end-to-end (`FakeClient.download_media`, non-admin rejection, forged IDs).
 - Per-phase manual smoke checklist with real credentials kept in deployment docs.
 
-## 13. Dependencies (minimal)
+## 14. Dependencies (minimal)
 
 - Runtime: `telethon` (1.x) — the only runtime dependency.
 - Dev: `pytest`, `pytest-asyncio`, `ruff`.
 - Everything else is Python standard library.
 
-## 14. Open points / prerequisites
+## 15. Open points / prerequisites
 
 1. Real `BOT_TOKEN`, `API_ID`, `API_HASH` must be supplied via environment to run
    against Telegram. Phase 1 was demonstrated offline (`--check` + a stub-client
@@ -242,7 +283,11 @@ stores, web UI, languages beyond Persian.
    `GetParticipantRequest` membership checks work.
 3. Exact persistent mount path on Altare: default `~/broca-data`; override with
    `BROCA_DATA_DIR` if the platform exposes a specific volume.
-4. Phase 4 delivers files already referenced by stored relative paths under
-   `documents/`. Admin upload/CRUD (populating those files and categories through
-   the bot) arrives in Phase 5; until then, files are placed on persistent storage
-   and registered in SQLite by the existing repositories.
+4. Phase 5 adds admin document upload (Telethon download → validate → atomic
+   persistent storage) and document management. **Category creation is not yet a
+   bot workflow** — categories are currently seeded via `CategoriesRepository`
+   (e.g. an initial setup script); a guided category-management UI is planned
+   (Phase 5+). Upload requires at least one active category to exist.
+5. Live Telegram uploads/downloads are exercised offline with fakes
+   (`FakeClient.download_media` / `send_file`); real transfers are verified on the
+   target host with credentials.
