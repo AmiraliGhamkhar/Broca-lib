@@ -1,0 +1,38 @@
+# Secrets & local config
+.env
+*.env.local
+
+# Telethon sessions (must never be committed)
+*.session
+*.session-journal
+
+# Persistent data (lives outside the checkout by design; ignored as a safety net)
+data/
+documents/
+logs/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+bot.lock
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
