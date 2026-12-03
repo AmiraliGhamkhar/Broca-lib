@@ -27,7 +27,8 @@
 ## Work
 
 ### Security (highest priority)
-- Add `categories.path_is_active(category_id)` (recursive CTE, one query).
+- Add `categories.is_visible(category_id)` (recursive CTE, one query; shipped
+  under this name — the plan below says `path_is_active`).
 - `request_document` validates the **whole chain**: document active, category
   chain active, access level, ban/membership/student status re-checked at the
   moment of delivery (already `recheck`, keep).
@@ -57,3 +58,12 @@
   (`request_document`) used by every caller — no duplicated rules in handlers.
 - Tests: cross-module integration tests covering the full user flow, the
   replay/stale-callback attacks, and the admin flow end-to-end.
+
+## Status: delivered
+
+Implemented and covered by `tests/test_phase8_integration.py`. Where this plan
+differs from the code, the code wins: the chain check is
+`CategoriesRepository.is_visible`, the delivery claim is
+`LibraryService.begin_delivery`/`release_delivery` with a 3-second cooldown,
+and all outbound text goes through `handlers/rendering.py` (escaped text and
+`parse_mode="html"` in one call).
