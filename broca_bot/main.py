@@ -14,6 +14,7 @@ from broca_bot.config import ConfigError, Settings, load_settings
 from broca_bot.core.telegram_client import StartupError, build_client, start_bot
 from broca_bot.handlers import register_handlers
 from broca_bot.logging_config import setup_logging
+from broca_bot.repositories import Repositories, create_repositories
 from broca_bot.repositories.database import Database
 from broca_bot.utils.paths import ensure_data_dirs
 from broca_bot.utils.single_instance import AlreadyRunningError, SingleInstanceLock
@@ -35,7 +36,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-async def _run(settings: Settings, stop_event: asyncio.Event | None = None) -> int:
+async def _run(
+    settings: Settings,
+    repos: Repositories | None = None,
+    stop_event: asyncio.Event | None = None,
+) -> int:
+    if repos is None:
+        database = Database(settings.database_path)
+        database.initialize()
+        repos = create_repositories(database)
     loop = asyncio.get_running_loop()
     client = build_client(settings)
     stop = stop_event if stop_event is not None else asyncio.Event()
@@ -43,7 +52,7 @@ async def _run(settings: Settings, stop_event: asyncio.Event | None = None) -> i
     try:
         await start_bot(client, settings)
         me = await client.get_me()
-        register_handlers(client, settings)
+        register_handlers(client, settings, repos)
         logger.info(
             "bot started",
             extra={
@@ -137,9 +146,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  administrators : {len(settings.admin_ids)}")
         return 0
 
+    repos = create_repositories(database)
     try:
         with SingleInstanceLock(settings.lock_path):
-            return asyncio.run(_run(settings))
+            return asyncio.run(_run(settings, repos))
     except AlreadyRunningError as exc:
         logger.error("%s", exc)
         return 2

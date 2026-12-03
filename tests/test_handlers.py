@@ -1,107 +1,132 @@
-"""Handler registration and behavior tests using fake client/event doubles."""
+"""Phase 3 handler tests: onboarding flow, callbacks, admin bypass, library gate."""
 
 from __future__ import annotations
 
+import pytest
+
 from broca_bot import texts
-from broca_bot.handlers import admin, library, membership, register_handlers, start
-from broca_bot.services.membership import MembershipCheckError
-from tests.doubles import FakeClient, FakeEvent, find_callback_handler, find_message_handler
+from broca_bot.handlers import admin, register_handlers
+from broca_bot.services.membership import MembershipResult, MembershipStatus
+from broca_bot.services.onboarding import OnboardingService
+from tests.doubles import (
+    FakeClient,
+    FakeEvent,
+    FakeMembership,
+    find_callback_handler,
+    find_message_handler,
+)
 
 
-class FakeMembershipService:
-    def __init__(self, member: bool = True, error: Exception | None = None) -> None:
-        self.member = member
-        self.error = error
-
-    async def is_member(self, user_id: int) -> bool:
-        if self.error is not None:
-            raise self.error
-        return self.member
-
-
-def test_register_handlers_attaches_all(settings):
+@pytest.fixture
+def wired(repos, settings):
+    """Register all handlers with a real onboarding service + fake membership."""
     client = FakeClient()
-    register_handlers(client, settings)
-    # start(2) + membership(2) + library(1) + admin(1) = 6 handlers
-    assert len(client.handlers) == 6
+    membership = FakeMembership(MembershipResult(MembershipStatus.MEMBER))
+    service = OnboardingService(repos.users, membership)
+    register_handlers(client, settings, repos, onboarding_service=service)
+    return client, membership, service
 
 
-async def test_start_replies_welcome_with_keyboard(settings):
-    client = FakeClient()
-    start.register(client, settings)
-    event = FakeEvent()
+async def test_start_new_member_is_asked_student_status(wired, repos):
+    client, _membership, _service = wired
+    event = FakeEvent(sender_id=42, first_name="Ali")
     await find_message_handler(client, "/start")(event)
-    assert len(event.replies) == 1
+    assert texts.STUDENT_QUESTION in event.replies[0][0]
+    assert repos.users.get_by_telegram_id(42) is not None
+
+
+async def test_start_not_member_shows_join_screen(wired, settings):
+    client, membership, _service = wired
+    membership.result = MembershipResult(MembershipStatus.NOT_MEMBER)
+    event = FakeEvent(sender_id=42)
+    await find_message_handler(client, "/start")(event)
     text, buttons = event.replies[0]
-    assert "بروکا" in text
     assert settings.channel_url in text
     assert buttons is not None
 
 
-async def test_help_replies_guide(settings):
-    client = FakeClient()
-    start.register(client, settings)
-    event = FakeEvent()
-    await find_message_handler(client, "/help")(event)
-    assert "/membership" in event.replies[0][0]
+async def test_start_unverifiable_fails_closed(wired):
+    client, membership, _service = wired
+    membership.result = MembershipResult(MembershipStatus.UNVERIFIABLE)
+    event = FakeEvent(sender_id=42)
+    await find_message_handler(client, "/start")(event)
+    assert "امکان بررسی عضویت" in event.replies[0][0]
 
 
-async def test_membership_member(settings):
-    client = FakeClient()
-    membership.register(client, settings, service=FakeMembershipService(member=True))
-    event = FakeEvent()
-    await find_message_handler(client, "/membership")(event)
-    assert event.replies[0][0] == texts.MEMBER_OK
+async def test_start_banned_user_is_blocked(wired, repos):
+    client, _membership, _service = wired
+    repos.users.create(42)
+    repos.users.ban(42, reason="spam")
+    event = FakeEvent(sender_id=42)
+    await find_message_handler(client, "/start")(event)
+    assert "مسدود" in event.replies[0][0]
 
 
-async def test_membership_not_member(settings):
-    client = FakeClient()
-    membership.register(client, settings, service=FakeMembershipService(member=False))
-    event = FakeEvent()
-    await find_message_handler(client, "/membership")(event)
+async def test_student_yes_callback_saves_and_grants_full(wired, repos):
+    client, _membership, _service = wired
+    await find_message_handler(client, "/start")(FakeEvent(sender_id=42))
+    event = FakeEvent(sender_id=42)
+    await find_callback_handler(client, texts.STUDENT_YES_CALLBACK_DATA)(event)
+    assert repos.users.get_by_telegram_id(42).is_isfahan_student is True
+    assert event.replies[0][0] == texts.READY_FULL
+
+
+async def test_student_no_callback_saves_and_grants_public(wired, repos):
+    client, _membership, _service = wired
+    await find_message_handler(client, "/start")(FakeEvent(sender_id=42))
+    event = FakeEvent(sender_id=42)
+    await find_callback_handler(client, texts.STUDENT_NO_CALLBACK_DATA)(event)
+    assert repos.users.get_by_telegram_id(42).is_isfahan_student is False
+    assert event.replies[0][0] == texts.READY_PUBLIC
+
+
+async def test_recheck_callback_reruns_gate(wired, repos):
+    client, membership, _service = wired
+    await find_message_handler(client, "/start")(FakeEvent(sender_id=42))
+    membership.result = MembershipResult(MembershipStatus.NOT_MEMBER)
+    event = FakeEvent(sender_id=42)
+    await find_callback_handler(client, texts.MEMBERSHIP_CALLBACK_DATA)(event)
+    assert "عضویت" in event.replies[0][0]
+    assert len(event.answers) == 1
+
+
+async def test_answered_user_not_asked_again(wired, repos):
+    client, _membership, _service = wired
+    await find_message_handler(client, "/start")(FakeEvent(sender_id=42))
+    await find_callback_handler(client, texts.STUDENT_YES_CALLBACK_DATA)(FakeEvent(sender_id=42))
+    event = FakeEvent(sender_id=42)
+    await find_message_handler(client, "/start")(event)
+    assert event.replies[0][0] == texts.READY_FULL
+
+
+async def test_library_gate_blocks_non_member(wired, settings):
+    client, membership, _service = wired
+    membership.result = MembershipResult(MembershipStatus.NOT_MEMBER)
+    event = FakeEvent(sender_id=42)
+    await find_message_handler(client, "/library")(event)
     assert settings.channel_url in event.replies[0][0]
 
 
-async def test_membership_error(settings):
-    client = FakeClient()
-    membership.register(
-        client, settings, service=FakeMembershipService(error=MembershipCheckError("x"))
-    )
-    event = FakeEvent()
-    await find_message_handler(client, "/membership")(event)
-    assert event.replies[0][0] == texts.MEMBERSHIP_ERROR
-
-
-async def test_membership_callback_answers_and_replies(settings):
-    client = FakeClient()
-    membership.register(client, settings, service=FakeMembershipService(member=True))
-    event = FakeEvent()
-    await find_callback_handler(client)(event)
-    assert len(event.answers) == 1
-    assert event.replies[0][0] == texts.MEMBER_OK
-
-
-async def test_library_placeholder(settings):
-    client = FakeClient()
-    library.register(client, settings)
-    event = FakeEvent()
+async def test_library_ready_shows_access_level(wired, repos):
+    client, _membership, _service = wired
+    await find_message_handler(client, "/start")(FakeEvent(sender_id=42))
+    await find_callback_handler(client, texts.STUDENT_YES_CALLBACK_DATA)(FakeEvent(sender_id=42))
+    event = FakeEvent(sender_id=42)
     await find_message_handler(client, "/library")(event)
-    assert event.replies[0][0] == texts.LIBRARY_PLACEHOLDER
+    assert event.replies[0][0] == texts.LIBRARY_READY_FULL
 
 
-async def test_admin_denied_for_non_admin(settings):
+async def test_admin_panel_accessible_without_onboarding(settings):
+    client = FakeClient()
+    admin.register(client, settings)
+    event = FakeEvent(sender_id=6094930586)  # configured admin, never onboarded
+    await find_message_handler(client, "/admin")(event)
+    assert "وضعیت کتابخانه" in event.replies[0][0]
+
+
+async def test_admin_panel_denied_for_non_admin(settings):
     client = FakeClient()
     admin.register(client, settings)
     event = FakeEvent(sender_id=999)
     await find_message_handler(client, "/admin")(event)
     assert event.replies[0][0] == texts.ADMIN_ONLY
-
-
-async def test_admin_panel_for_admin(settings):
-    client = FakeClient()
-    admin.register(client, settings)
-    event = FakeEvent(sender_id=6094930586)
-    await find_message_handler(client, "/admin")(event)
-    text = event.replies[0][0]
-    assert "بروکا" in text
-    assert settings.channel_username in text

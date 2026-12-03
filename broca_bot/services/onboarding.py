@@ -1,0 +1,102 @@
+"""User onboarding orchestration: registration, ban, membership, student status.
+
+The service is async (membership checks hit Telegram) and runs synchronous
+repository calls via ``asyncio.to_thread`` so the event loop is never blocked.
+It contains no Telegram I/O beyond the injected membership service, so every
+branch is unit-testable with a fake membership gateway and a real temp database.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from enum import Enum
+
+from broca_bot.repositories.models import User
+from broca_bot.repositories.users import UsersRepository
+from broca_bot.services.membership import MembershipResult, MembershipService, MembershipStatus
+
+
+class OnboardingStep(Enum):
+    BANNED = "banned"
+    JOIN_CHANNEL = "join_channel"
+    MEMBERSHIP_UNVERIFIABLE = "membership_unverifiable"
+    ASK_STUDENT_STATUS = "ask_student_status"
+    READY = "ready"
+
+
+class LibraryAccess(Enum):
+    FULL = "full"
+    PUBLIC = "public"
+
+
+@dataclass(frozen=True)
+class OnboardingOutcome:
+    step: OnboardingStep
+    user: User
+    membership: MembershipResult | None = None
+    access_level: LibraryAccess | None = None
+
+
+class OnboardingService:
+    def __init__(self, users: UsersRepository, membership: MembershipService) -> None:
+        self._users = users
+        self._membership = membership
+
+    async def start(
+        self,
+        *,
+        telegram_id: int,
+        username: str | None = None,
+        first_name: str | None = None,
+        last_name: str | None = None,
+    ) -> OnboardingOutcome:
+        """Identify the user, create the record if needed, refresh last_seen."""
+        user = await asyncio.to_thread(
+            self._users.get_or_create,
+            telegram_id,
+            username=username,
+            first_name=first_name,
+            last_name=last_name,
+        )
+        return await self._route(user)
+
+    async def recheck(self, telegram_id: int) -> OnboardingOutcome:
+        """Re-run the gate for an existing user (membership recheck callback)."""
+        user = await asyncio.to_thread(self._users.get_by_telegram_id, telegram_id)
+        if user is None:
+            user = await asyncio.to_thread(self._users.get_or_create, telegram_id)
+        else:
+            await asyncio.to_thread(self._users.touch_last_seen, telegram_id)
+        return await self._route(user)
+
+    async def set_student_status(self, telegram_id: int, is_student: bool | None) -> None:
+        """Persist the self-declared status. Reusable for admin overrides."""
+        await asyncio.to_thread(self._users.set_student_status, telegram_id, is_student)
+
+    async def answer_student_status(self, telegram_id: int, is_student: bool) -> OnboardingOutcome:
+        """Save the answer, then re-run the gate (fail-closed membership recheck)."""
+        await self.set_student_status(telegram_id, is_student)
+        return await self.recheck(telegram_id)
+
+    async def _route(self, user: User) -> OnboardingOutcome:
+        if user.is_banned:
+            return OnboardingOutcome(OnboardingStep.BANNED, user)
+
+        membership = await self._membership.check(user.telegram_id)
+        if membership.status is MembershipStatus.UNVERIFIABLE:
+            return OnboardingOutcome(
+                OnboardingStep.MEMBERSHIP_UNVERIFIABLE, user, membership=membership
+            )
+        if membership.status is MembershipStatus.NOT_MEMBER:
+            return OnboardingOutcome(OnboardingStep.JOIN_CHANNEL, user, membership=membership)
+
+        if user.is_isfahan_student is None:
+            return OnboardingOutcome(
+                OnboardingStep.ASK_STUDENT_STATUS, user, membership=membership
+            )
+
+        access = LibraryAccess.FULL if user.is_isfahan_student else LibraryAccess.PUBLIC
+        return OnboardingOutcome(
+            OnboardingStep.READY, user, membership=membership, access_level=access
+        )

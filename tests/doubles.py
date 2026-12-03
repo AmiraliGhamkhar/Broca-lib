@@ -1,4 +1,4 @@
-"""Lightweight test doubles for Telegram client/event (no network)."""
+"""Lightweight test doubles for Telegram client/event/membership (no network)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import asyncio
 from types import SimpleNamespace
 
 from telethon import events
+
+from broca_bot.services.membership import MembershipResult
 
 
 class FakeClient:
@@ -51,16 +53,42 @@ class FakeClient:
 class FakeEvent:
     """Captures replies/answers instead of sending them to Telegram."""
 
-    def __init__(self, sender_id: int = 42) -> None:
+    def __init__(
+        self,
+        sender_id: int = 42,
+        *,
+        username: str | None = None,
+        first_name: str | None = None,
+        last_name: str | None = None,
+    ) -> None:
         self.sender_id = sender_id
+        self.sender = SimpleNamespace(
+            username=username, first_name=first_name, last_name=last_name
+        )
         self.replies: list[tuple[str, object]] = []
         self.answers: list[object] = []
+        self.edits: list[tuple[str, object]] = []
 
     async def reply(self, text: str, buttons=None) -> None:
         self.replies.append((text, buttons))
 
     async def answer(self, *args, **kwargs) -> None:
         self.answers.append((args, kwargs))
+
+    async def edit(self, text: str, buttons=None) -> None:
+        self.edits.append((text, buttons))
+
+
+class FakeMembership:
+    """Controllable membership gateway returning a fixed result."""
+
+    def __init__(self, result: MembershipResult) -> None:
+        self.result = result
+        self.calls: list[int] = []
+
+    async def check(self, user_id: int) -> MembershipResult:
+        self.calls.append(user_id)
+        return self.result
 
 
 def find_message_handler(client: FakeClient, command: str):
@@ -70,8 +98,8 @@ def find_message_handler(client: FakeClient, command: str):
     raise AssertionError(f"no NewMessage handler registered for {command!r}")
 
 
-def find_callback_handler(client: FakeClient):
+def find_callback_handler(client: FakeClient, data: bytes):
     for callback, builder in client.handlers:
-        if isinstance(builder, events.CallbackQuery):
+        if isinstance(builder, events.CallbackQuery) and builder.match and builder.match(data):
             return callback
-    raise AssertionError("no CallbackQuery handler registered")
+    raise AssertionError(f"no CallbackQuery handler registered for {data!r}")

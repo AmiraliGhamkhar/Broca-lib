@@ -9,9 +9,9 @@ Linux sandbox with a single runtime dependency.
 - Student status is **self-declared**, never official identity verification.
 - Implementation plan & roadmap: [docs/PLAN.md](docs/PLAN.md)
 
-**Status: Phase 2 complete** — foundation, working Telethon bot skeleton, and a
-complete SQLite data layer. Membership gating, library delivery, and full admin
-workflows arrive in later phases.
+**Status: Phase 3 complete** — foundation, bot skeleton, SQLite data layer, and
+user onboarding (registration, mandatory channel membership, self-declared
+student status). Library delivery and full admin workflows arrive next.
 
 ## What works
 
@@ -32,8 +32,24 @@ workflows arrive in later phases.
   serialized writes (`BEGIN IMMEDIATE`) — safe for concurrent async handlers.
 - Hierarchical categories, access-level filtering, and atomic download tracking.
 
-Not implemented yet: membership gating, student self-declaration flow, library
-browsing/delivery, and full admin tools.
+**Phase 3 — user onboarding & access gate**
+- `/start` identifies the user, creates/refreshes their record (`last_seen_at`),
+  then routes: **banned → blocked**, **not a member → mandatory join screen**,
+  **unverifiable membership → fail-closed retry**, **member with unknown status →
+  student question**, **answered → ready** with the right access level.
+- Reusable membership service using Telethon `GetParticipantRequest`; distinguishes
+  membership from API/network errors and **fails closed**; never trusts a stored
+  value; handles left/kicked/restricted users, `FloodWaitError`, and RPC errors.
+- Self-declared student status saved to SQLite (`is_isfahan_student`); answered
+  users are never re-asked; the setter is reusable for admin overrides.
+- Membership recheck callback; `/library` is gated by the same onboarding flow.
+- The `/admin` panel stays accessible to configured admins even without onboarding.
+
+Not implemented yet: library browsing/delivery and full admin tools.
+
+> **Telegram setup:** add the bot as an **administrator of @BrocaMed** so it can
+> verify membership. No extra admin permissions (posting, deleting, etc.) are
+> needed — admin status alone is sufficient for the participant lookup.
 
 ## Project structure
 
@@ -43,8 +59,8 @@ Broca-lib/
 │   ├── __init__.py  __main__.py  main.py
 │   ├── config.py  logging_config.py  texts.py
 │   ├── core/telegram_client.py
-│   ├── handlers/{start,membership,library,admin}.py
-│   ├── services/membership.py
+│   ├── handlers/{start,onboarding,membership,library,admin}.py
+│   ├── services/{membership,onboarding}.py
 │   ├── repositories/
 │   │   ├── database.py         # engine: connections, WAL, transactions, init
 │   │   ├── schema.py           # idempotent DDL + schema version
@@ -55,7 +71,7 @@ Broca-lib/
 │   │   └── __init__.py         # Repositories container / factory
 │   ├── keyboards/user.py
 │   └── utils/{env_file,paths,single_instance,timestamps}.py
-├── tests/                      # 121 tests, no network
+├── tests/                      # 151 tests, no network
 ├── docs/PLAN.md
 ├── requirements.txt  requirements-dev.txt  pyproject.toml
 ├── .env.example  .gitignore  Procfile
@@ -147,13 +163,15 @@ $BROCA_DATA_DIR/              # recommended production root: /var/lib/broca
 ## Testing & linting
 
 ```bash
-python -m pytest -q           # 121 tests, no network required
+python -m pytest -q           # 151 tests, no network required
 ruff check broca_bot tests
 ```
 
 Database tests cover initialization, user creation, duplicate Telegram IDs,
 category hierarchy (incl. cycle prevention), document insertion, access-level
-filtering, download tracking, and concurrent writes from threads and asyncio.
+filtering, download tracking, and concurrent writes. Onboarding tests cover every
+branch (banned, join, fail-closed, ask, ready), membership error handling, the
+student-answer callbacks, admin bypass, and the library gate.
 
 ## Roadmap
 
@@ -162,7 +180,7 @@ filtering, download tracking, and concurrent writes from threads and asyncio.
 | 0 | Inspection & plan | ✅ done |
 | 1 | Foundation + working bot skeleton | ✅ done |
 | 2 | SQLite database layer & repositories | ✅ done |
-| 3 | Membership gating + student self-declaration + access policy | next |
-| 4 | Library browsing & document delivery + download stats | planned |
+| 3 | Membership gating + student self-declaration + access policy | ✅ done |
+| 4 | Library browsing & document delivery + download stats | next |
 | 5 | Admin tools (documents, categories, users, statistics) | planned |
 | 6 | Deployment hardening & backups | planned |

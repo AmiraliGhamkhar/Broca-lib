@@ -1,7 +1,9 @@
-"""Handler registration.
+"""Handler registration and service composition.
 
-Each handler module exposes ``register(client, settings)``. Modules are
-imported lazily inside ``register_handlers`` to keep import order simple.
+``register_handlers`` builds the membership + onboarding services (unless they
+are injected for tests) and wires every handler module. The admin panel is
+registered without the onboarding gate so configured administrators always keep
+access, even before completing ordinary user onboarding.
 """
 
 from __future__ import annotations
@@ -9,13 +11,31 @@ from __future__ import annotations
 from telethon import TelegramClient
 
 from broca_bot.config import Settings
+from broca_bot.repositories import Repositories, create_repositories
+from broca_bot.repositories.database import Database
+from broca_bot.services.membership import MembershipService
+from broca_bot.services.onboarding import OnboardingService
 
 
-def register_handlers(client: TelegramClient, settings: Settings) -> None:
-    """Attach every Phase 1 handler to *client*."""
-    from broca_bot.handlers import admin, library, membership, start
+def register_handlers(
+    client: TelegramClient,
+    settings: Settings,
+    repos: Repositories | None = None,
+    *,
+    onboarding_service: OnboardingService | None = None,
+) -> None:
+    from broca_bot.handlers import admin, library, membership, onboarding, start
 
-    start.register(client, settings)
-    membership.register(client, settings)
-    library.register(client, settings)
+    if onboarding_service is None:
+        if repos is None:
+            database = Database(settings.database_path)
+            database.initialize()
+            repos = create_repositories(database)
+        membership_service = MembershipService(client, settings.channel_username)
+        onboarding_service = OnboardingService(repos.users, membership_service)
+
+    start.register(client, settings, onboarding_service)
+    onboarding.register(client, settings, onboarding_service)
+    membership.register(client, settings, onboarding_service)
+    library.register(client, settings, onboarding_service)
     admin.register(client, settings)

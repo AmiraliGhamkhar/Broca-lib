@@ -1,8 +1,8 @@
 # Broca Library — Technical Implementation Plan
 
-Phased delivery. **Phase 0 (plan), Phase 1 (foundation + working bot skeleton),
-and Phase 2 (SQLite data layer) are complete.** Each phase is implemented,
-tested, and reported independently.
+Phased delivery. **Phases 0–3 are complete** (plan; foundation + bot skeleton;
+SQLite data layer; user onboarding + membership + student status). Each phase is
+implemented, tested, and reported independently.
 
 > **Revision after Phase 1:** per the Phase 1 request, the package is named
 > `broca_bot`, environment variables use the exact names specified
@@ -118,12 +118,22 @@ Concurrency: a fresh connection per operation (never shared across handlers or
 threads), `BEGIN IMMEDIATE` for serialized writes, WAL for concurrent readers.
 Repositories are synchronous; async callers use `asyncio.to_thread`.
 
-## 7. Access policy (Phase 3) — single source of truth
+## 7. Access policy (Phase 3 — delivered)
 
-Decision order for ordinary users: banned → not a channel member → student
-status unknown → student (full library) / other (public only). Membership
-results cached briefly; access re-checked at document send time; wording always
-"self-declared", never "verified".
+Single source of truth: `services/onboarding.py` (`OnboardingService`). Decision
+order for ordinary users: **banned → blocked**; **membership unverifiable →
+fail-closed retry**; **not a channel member → mandatory join screen**; **member
+with unknown status → student question**; **answered → ready** (student = full
+library, other = public only).
+
+- Membership is checked **live** every time via `services/membership.py`
+  (Telethon `GetParticipantRequest`); never trusted from a stored value. Left /
+  kicked / restricted participants are non-members; API/network errors (incl.
+  `FloodWaitError`) yield `UNVERIFIABLE` and fail closed.
+- Student status is self-declared, saved to `users.is_isfahan_student`; answered
+  users are not re-asked; `set_student_status` is reusable for admin overrides.
+- The `/admin` panel bypasses onboarding for configured `ADMIN_IDS`.
+- Wording is always "self-declared", never "verified".
 
 ## 8. Delivered project structure (Phases 1–2)
 
@@ -132,8 +142,8 @@ broca_bot/
 ├── __init__.py / __main__.py / main.py
 ├── config.py / logging_config.py / texts.py
 ├── core/telegram_client.py
-├── handlers/{start,membership,library,admin}.py
-├── services/membership.py
+├── handlers/{start,onboarding,membership,library,admin}.py
+├── services/{membership,onboarding}.py
 ├── repositories/
 │   ├── database.py / schema.py / models.py / errors.py
 │   ├── users.py / categories.py / documents.py
@@ -141,7 +151,7 @@ broca_bot/
 │   └── __init__.py          # Repositories container / factory
 ├── keyboards/user.py
 └── utils/{env_file,paths,single_instance,timestamps}.py
-tests/                       # 121 tests, no network
+tests/                       # 151 tests, no network
 requirements.txt / requirements-dev.txt / pyproject.toml
 .env.example / .gitignore / Procfile / README.md / docs/PLAN.md
 ```
@@ -156,8 +166,8 @@ requirements.txt / requirements-dev.txt / pyproject.toml
 | **0** | Inspection + plan | ✅ done |
 | **1** | Foundation + working Telethon bot skeleton (config, logging, client, startup/shutdown, single-instance, minimal handlers, tests) | ✅ done |
 | **2** | SQLite database layer: schema, connection, repositories, storage service | ✅ done |
-| **3** | Membership gating + student self-declaration + access policy | next |
-| **4** | Library browsing & document delivery + download stats | planned |
+| **3** | Membership gating + student self-declaration + access policy | ✅ done |
+| **4** | Library browsing & document delivery + download stats | next |
 | **5** | Admin tools: documents, categories, users, statistics | planned |
 | **6** | Deployment hardening: systemd/restart fallback, backups, final audit | planned |
 
