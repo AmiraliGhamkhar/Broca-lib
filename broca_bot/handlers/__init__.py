@@ -60,8 +60,8 @@ def register_handlers(
     policy = UploadPolicy(max_size_bytes=settings.max_upload_size_bytes)
     library_service = LibraryService(repos, onboarding_service)
     moderation_service = ModerationService(repos.users)
-    upload_service = AdminUploadService(repos, storage, policy).bind_settings(settings)
-    document_service = AdminDocumentService(repos, storage).bind_settings(settings)
+    upload_service = AdminUploadService(repos, storage, policy, settings)
+    document_service = AdminDocumentService(repos, storage, settings)
 
     admin_services = admin_core.AdminServices(
         version=__version__,

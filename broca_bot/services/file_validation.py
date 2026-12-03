@@ -3,8 +3,8 @@ sniffing, size limits, safe display filenames, and content hashing.
 
 The format registry is the single place to extend support for additional safe,
 readable formats: add a :class:`FormatSpec` entry and it becomes uploadable.
-Validation never trusts the client alone — the downloaded bytes are sniffed so a
-renamed executable (``malware.pdf``) is rejected.
+Validation does not trust metadata alone: downloaded bytes are sniffed for
+format signatures. These basic checks are not antivirus or full file parsing.
 """
 
 from __future__ import annotations
@@ -13,6 +13,9 @@ import hashlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
+TITLE_MAX_LENGTH = 200
+DESCRIPTION_MAX_LENGTH = 1000
 
 # Content families used for magic-byte sniffing.
 _PDF = "pdf"
@@ -111,6 +114,8 @@ def validate_content(path: Path, extension: str, policy: UploadPolicy) -> None:
     spec = UPLOAD_FORMATS.get(extension)
     if spec is None:
         raise UploadValidationError("unsupported_format")
+    if not path.is_file():
+        raise UploadValidationError("download_failed")
     size = path.stat().st_size
     if size <= 0:
         raise UploadValidationError("empty_file")
@@ -124,9 +129,9 @@ def validate_content(path: Path, extension: str, policy: UploadPolicy) -> None:
 
 def _matches_kind(header: bytes, kind: str) -> bool:
     if kind == _PDF:
-        return b"%PDF-" in header
+        return not header.startswith((b"MZ", b"\x7fELF")) and b"%PDF-" in header
     if kind == _OOXML:
-        return header.startswith(b"PK")
+        return header.startswith(b"PK\x03\x04")
     if kind == _OLE2:
         return header.startswith(_OLE2_MAGIC)
     if kind == _TEXT:
@@ -146,7 +151,7 @@ def safe_display_name(file_name: str | None) -> str:
     name = "".join(ch for ch in name if ch.isprintable() and ch not in "\r\n\t").strip()
     if len(name) > 200:
         base, ext = os.path.splitext(name)
-        name = base[: 200 - len(ext)] + ext
+        name = base[: max(0, 200 - len(ext))] + ext[-200:]
     return name or "file"
 
 

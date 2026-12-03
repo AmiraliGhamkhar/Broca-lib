@@ -1,19 +1,34 @@
 # Secrets & local config
 .env
+.env.*
+!.env.example
 *.env.local
 
 # Telethon sessions (must never be committed)
 *.session
 *.session-journal
+*.session-wal
+*.session-shm
 
 # Persistent data (lives outside the checkout by design; ignored as a safety net)
 data/
 documents/
+temporary/
+sessions/
+backups/
 logs/
 *.db
+*.db-journal
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 *.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
 bot.lock
 
 # Python

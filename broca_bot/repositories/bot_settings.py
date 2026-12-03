@@ -14,9 +14,7 @@ class BotSettingsRepository:
     @wrap_db_errors
     def get(self, key: str, default: str | None = None) -> str | None:
         with self._db.connection() as conn:
-            row = conn.execute(
-                "SELECT value FROM bot_settings WHERE key = ?", (key,)
-            ).fetchone()
+            row = conn.execute("SELECT value FROM bot_settings WHERE key = ?", (key,)).fetchone()
             return row["value"] if row else default
 
     @wrap_db_errors

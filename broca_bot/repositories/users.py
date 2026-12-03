@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from broca_bot.repositories.database import Database
 from broca_bot.repositories.errors import DuplicateUserError, wrap_db_errors
 from broca_bot.repositories.models import User, UserNote
+from broca_bot.utils.sql import contains_pattern
 from broca_bot.utils.timestamps import utc_now_iso
 
 
@@ -69,7 +70,10 @@ class UsersRepository:
                     """,
                     (telegram_id, username, first_name, last_name, now, now),
                 )
-                return self._get_by_id(conn, cursor.lastrowid)
+                assert cursor.lastrowid is not None
+                user = self._get_by_id(conn, cursor.lastrowid)
+                assert user is not None
+                return user
         except sqlite3.IntegrityError as exc:
             raise DuplicateUserError(
                 f"A user with telegram_id={telegram_id} already exists."
@@ -172,19 +176,34 @@ class UsersRepository:
             return
         params.append(telegram_id)
         with self._db.transaction() as conn:
-            conn.execute(
-                f"UPDATE users SET {', '.join(fields)} WHERE telegram_id = ?", params
-            )
+            conn.execute(f"UPDATE users SET {', '.join(fields)} WHERE telegram_id = ?", params)
 
     @wrap_db_errors
     def set_student_status(self, telegram_id: int, is_student: bool | None) -> None:
-        """Record the self-declared student status (None resets to unknown)."""
+        """Record an admin override (None resets the status to unknown)."""
         value = None if is_student is None else int(is_student)
         with self._db.transaction() as conn:
             conn.execute(
                 "UPDATE users SET is_isfahan_student = ? WHERE telegram_id = ?",
                 (value, telegram_id),
             )
+
+    @wrap_db_errors
+    def answer_student_status_if_unanswered(self, telegram_id: int, is_student: bool) -> bool:
+        """Set a self-declaration only while it is unanswered and the user is not banned.
+
+        The predicate is part of the write transaction so a stale button cannot
+        overwrite a concurrent administrator override or ban.
+        """
+        with self._db.transaction() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE users SET is_isfahan_student = ?
+                WHERE telegram_id = ? AND is_isfahan_student IS NULL AND is_banned = 0
+                """,
+                (int(is_student), telegram_id),
+            )
+            return cursor.rowcount == 1
 
     @wrap_db_errors
     def ban(self, telegram_id: int, reason: str | None = None) -> None:
@@ -212,13 +231,15 @@ class UsersRepository:
 
     @wrap_db_errors
     def search(self, query: str, *, limit: int = 50) -> list[User]:
-        pattern = f"%{query}%"
+        pattern = contains_pattern(query)
         with self._db.connection() as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM users
-                WHERE username LIKE ? OR first_name LIKE ? OR last_name LIKE ?
-                   OR CAST(telegram_id AS TEXT) LIKE ?
+                WHERE username LIKE ? ESCAPE '\\'
+                   OR first_name LIKE ? ESCAPE '\\'
+                   OR last_name LIKE ? ESCAPE '\\'
+                   OR CAST(telegram_id AS TEXT) LIKE ? ESCAPE '\\'
                 ORDER BY created_at DESC
                 LIMIT ?
                 """,
@@ -227,17 +248,17 @@ class UsersRepository:
             return [User.from_row(row) for row in rows]
 
     @wrap_db_errors
-    def search_page(
-        self, query: str, *, limit: int = 20, offset: int = 0
-    ) -> list[User]:
+    def search_page(self, query: str, *, limit: int = 20, offset: int = 0) -> list[User]:
         """One page of substring search results (ID, username, first/last name)."""
-        pattern = f"%{query}%"
+        pattern = contains_pattern(query)
         with self._db.connection() as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM users
-                WHERE username LIKE ? OR first_name LIKE ? OR last_name LIKE ?
-                   OR CAST(telegram_id AS TEXT) LIKE ?
+                WHERE username LIKE ? ESCAPE '\\'
+                   OR first_name LIKE ? ESCAPE '\\'
+                   OR last_name LIKE ? ESCAPE '\\'
+                   OR CAST(telegram_id AS TEXT) LIKE ? ESCAPE '\\'
                 ORDER BY created_at DESC, id DESC
                 LIMIT ? OFFSET ?
                 """,
@@ -248,14 +269,16 @@ class UsersRepository:
     @wrap_db_errors
     def count_search(self, query: str) -> int:
         """Row count for the same predicate ``search_page`` uses."""
-        pattern = f"%{query}%"
+        pattern = contains_pattern(query)
         with self._db.connection() as conn:
             return int(
                 conn.execute(
                     """
                     SELECT COUNT(*) FROM users
-                    WHERE username LIKE ? OR first_name LIKE ? OR last_name LIKE ?
-                       OR CAST(telegram_id AS TEXT) LIKE ?
+                    WHERE username LIKE ? ESCAPE '\\'
+                   OR first_name LIKE ? ESCAPE '\\'
+                   OR last_name LIKE ? ESCAPE '\\'
+                       OR CAST(telegram_id AS TEXT) LIKE ? ESCAPE '\\'
                     """,
                     (pattern, pattern, pattern, pattern),
                 ).fetchone()[0]
@@ -354,9 +377,7 @@ class UsersRepository:
             return [User.from_row(row) for row in rows]
 
     @wrap_db_errors
-    def count_filtered(
-        self, *, banned_only: bool = False, students_only: bool = False
-    ) -> int:
+    def count_filtered(self, *, banned_only: bool = False, students_only: bool = False) -> int:
         sql = "SELECT COUNT(*) FROM users WHERE 1 = 1"
         if banned_only:
             sql += " AND is_banned = 1"
@@ -370,9 +391,7 @@ class UsersRepository:
     @wrap_db_errors
     def get_note(self, user_id: int) -> UserNote | None:
         with self._db.connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM user_notes WHERE user_id = ?", (user_id,)
-            ).fetchone()
+            row = conn.execute("SELECT * FROM user_notes WHERE user_id = ?", (user_id,)).fetchone()
             return UserNote.from_row(row) if row else None
 
     @wrap_db_errors
@@ -389,9 +408,7 @@ class UsersRepository:
                 """,
                 (user_id, note, updated_by, utc_now_iso()),
             )
-            row = conn.execute(
-                "SELECT * FROM user_notes WHERE user_id = ?", (user_id,)
-            ).fetchone()
+            row = conn.execute("SELECT * FROM user_notes WHERE user_id = ?", (user_id,)).fetchone()
             return UserNote.from_row(row)
 
     @wrap_db_errors
@@ -400,6 +417,6 @@ class UsersRepository:
             conn.execute("DELETE FROM user_notes WHERE user_id = ?", (user_id,))
 
     @staticmethod
-    def _get_by_id(conn: sqlite3.Connection, user_id: int) -> User:
+    def _get_by_id(conn: sqlite3.Connection, user_id: int) -> User | None:
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        return User.from_row(row)
+        return User.from_row(row) if row else None

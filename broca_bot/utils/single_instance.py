@@ -6,8 +6,10 @@ session, which would corrupt the session and cause update conflicts.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import os
+import stat
 from pathlib import Path
 from types import TracebackType
 
@@ -29,18 +31,28 @@ class SingleInstanceLock:
 
     def __enter__(self) -> SingleInstanceLock:
         self._lock_path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self._lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(self._lock_path, flags, 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
+            metadata = os.fstat(fd)
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                raise OSError(f"Lock path must be an unshared regular file: {self._lock_path}")
+            os.fchmod(fd, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                    raise
+                raise AlreadyRunningError(
+                    f"Another Broca Library instance is already running "
+                    f"(lock: {self._lock_path}). Stop it before starting a second one."
+                ) from exc
+            os.ftruncate(fd, 0)
+            os.write(fd, str(os.getpid()).encode("ascii"))
+            self._fd = fd
+        except BaseException:
             os.close(fd)
-            raise AlreadyRunningError(
-                f"Another Broca Library instance is already running "
-                f"(lock: {self._lock_path}). Stop it before starting a second one."
-            ) from exc
-        os.ftruncate(fd, 0)
-        os.write(fd, str(os.getpid()).encode("ascii"))
-        self._fd = fd
+            raise
         return self
 
     def __exit__(

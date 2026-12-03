@@ -259,9 +259,7 @@ async def test_overview_is_tree_ordered(categories, repos):
 async def test_max_depth_guard(categories, repos):
     parent = await categories.create(ADMIN, name="سطح-0")
     for level in range(1, 10):
-        parent = await categories.create(
-            ADMIN, name=f"سطح-{level}", parent_id=parent.id
-        )
+        parent = await categories.create(ADMIN, name=f"سطح-{level}", parent_id=parent.id)
     with pytest.raises(AdminError) as exc:
         await categories.create(ADMIN, name="خیلی عمیق", parent_id=parent.id)
     assert exc.value.code == "cat_too_deep"
@@ -316,9 +314,7 @@ async def test_student_override(users, repos):
     assert updated.is_isfahan_student is False
     updated = await users.set_student_status(ADMIN, 42, None)
     assert updated.is_isfahan_student is None
-    assert any(
-        a.action == "user_student_override" for a in repos.admin_actions.list_recent()
-    )
+    assert any(a.action == "user_student_override" for a in repos.admin_actions.list_recent())
 
 
 async def test_ban_and_unban(users, repos):

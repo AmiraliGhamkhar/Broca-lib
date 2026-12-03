@@ -17,9 +17,10 @@ from tests.doubles import (
     find_admin_router,
     find_callback_handler,
     make_file_message,
+    require_button_data,
 )
 
-ADMIN = 6094930586  # configured in Settings defaults
+ADMIN = 6094930586  # explicitly configured by the test fixture
 
 
 @pytest.fixture
@@ -59,7 +60,7 @@ def seed_doc(repos, settings, category, *, title="سند", access="public"):
 
 
 def all_data(buttons):
-    return {b.type.data for row in buttons for b in row}
+    return {require_button_data(b) for row in buttons for b in row}
 
 
 async def start_upload(client, category_id):
@@ -94,7 +95,7 @@ async def test_full_upload_flow(client, repos, settings):
     assert len(client.downloads) == 1
 
     event = await send(client, text="جزوه آناتومی")
-    assert texts.UPLOAD_ENTER_DESCRIPTION in event.edits[0][0]
+    assert texts.UPLOAD_ENTER_DESCRIPTION in event.replies[0][0]
 
     await click(client, b"broca:adm:upskip")
     await click(client, b"broca:adm:upmat:lecture_notes")
@@ -191,7 +192,7 @@ async def test_edit_title_flow(client, repos, settings):
     event = await click(client, f"broca:adm:etitle:{document.id}".encode())
     assert texts.ADMIN_DOC_EDIT_PROMPT["title"] in event.edits[0][0]
     event = await send(client, text="عنوان جدید")
-    assert "عنوان جدید" in event.edits[0][0]  # detail screen re-rendered
+    assert "عنوان جدید" in event.replies[0][0]  # detail screen re-rendered
     assert repos.documents.get_by_id(document.id).title == "عنوان جدید"
 
 
@@ -240,4 +241,4 @@ async def test_delete_flow(client, repos, settings):
     event = await click(client, f"broca:adm:delok:{document.id}".encode())
     assert texts.ADMIN_DOC_DELETED.format(title=document.title) in event.edits[0][0]
     assert repos.documents.get_by_id(document.id) is None
-    assert not path.exists()
+    assert path is not None and not path.exists()

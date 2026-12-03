@@ -1,16 +1,16 @@
 # Admin panel (Phase 6) — راهنمای مدیران
 
 The complete administrator panel runs **inside Telegram** — there is no web
-dashboard. Open it with `/admin`. Only the Telegram IDs listed in `ADMIN_IDS`
-(default: `6094930586`, `163670493`) can use it.
+dashboard. Open it with `/admin` in a private chat. Only the Telegram user IDs
+explicitly listed in `ADMIN_IDS` can use it; there are no default administrators.
 
 > **Security model.** Every admin callback (`broca:adm:*`) and every free-text
 > message is checked against `ADMIN_IDS` **server-side** by
-> `handlers/admin_core.py` *before* anything runs, and again by each service
-> (`services/admin_common.py::require_admin`) before any read or write. Hiding
+> `handlers/admin_core.py` before dispatch, and administrative data reads and
+> mutations are rechecked by the services (`services/admin_common.py::require_admin`). Hiding
 > buttons is never the boundary: a forged callback from a non-admin is answered
-> with a rejection alert and changes nothing; non-admin messages to the panel are
-> ignored entirely. Argument types are validated too — a forged
+> with a rejection alert and changes nothing. Non-admin free text is ignored and
+> attempts to open the panel are rejected. Argument types are validated too — a forged
 > `broca:adm:cat:abc` or an unknown action never reaches a handler.
 
 ## Main menu — پنل مدیریت
@@ -20,15 +20,14 @@ dashboard. Open it with `/admin`. Only the Telegram IDs listed in `ADMIN_IDS`
 | 1 | 👤 مدیریت کاربران | Search users, view profiles, override student status, ban/unban, notes |
 | 2 | 🗂 مدیریت دسته‌بندی‌ها | Create (nested), rename, describe, reorder, move, deactivate, delete |
 | 3 | 📄 مدیریت جزوات و فایل‌ها | Upload, browse/search, edit metadata, change access, deactivate/restore, delete |
-| 4 | 📝 مدیریت محتوا | Content-focused entry point (categories + document metadata) |
-| 5 | 📊 آمار | Users, documents, categories, downloads, storage, top files |
-| 6 | 🧾 گزارش اقدامات | Paginated audit log of admin actions |
+| 4 | 📊 آمار | Users, documents, categories, downloads, storage, top files |
+| 5 | 🧾 گزارش اقدامات | Paginated audit log of admin actions |
 | — | 🔙 بازگشت | Every screen has a back/cancel path; `❌ لغو` or `/cancel` aborts a prompt |
 
 ## 1. Category management
 
-- **Browse**: `فهرست دسته‌بندی‌ها` prints the whole tree depth-first (indented),
-  with `🟢/🚫` active state and the direct document count per category.
+- **Browse**: `فهرست دسته‌بندی‌ها` presents the tree depth-first (indented),
+  paginated, with `🟢/🚫` active state and the direct document count per category.
 - **Create nested**: `➕ دسته‌بندی جدید` → pick a parent (or `ریشه` for a root)
   → send the name. From a category's own screen, `➕ زیردسته در این دسته`
   pre-selects that parent.
@@ -43,12 +42,13 @@ dashboard. Open it with `/admin`. Only the Telegram IDs listed in `ADMIN_IDS`
 - **Deactivate**: `🚫 غیرفعال‌سازی` asks for confirmation (it hides the category
   and its subtree from the library but **keeps every document**). Re-activation
   requires an active parent.
-- **Delete**: `🗑 حذف دسته` is only offered for categories with **no documents
-  anywhere in their subtree and no children**. Otherwise the panel shows the
-  counts and suggests deactivation instead. A direct forged confirmation is
-  refused the same way, so documents can never be orphaned by a category delete.
-- Guards: sibling names are unique (case-insensitive), names ≤ 80 chars,
-  descriptions ≤ 300, at most 10 levels deep.
+- **Delete**: `🗑 حذف دسته` checks that the category has **no documents
+  anywhere in its subtree and no children** before showing confirmation.
+  Otherwise the panel shows the counts and suggests deactivation instead. The
+  service and foreign keys also enforce this check if a confirmation callback
+  is sent directly or races with a new document.
+- Guards: active sibling names are unique (Unicode case-insensitive), names
+  ≤ 80 chars, descriptions ≤ 300, and the panel normally limits trees to 10 levels.
 
 ## 2. Document management
 
@@ -56,31 +56,35 @@ dashboard. Open it with `/admin`. Only the Telegram IDs listed in `ADMIN_IDS`
   optional description → material type → access level → confirm. Files are
   validated (extension/MIME/magic bytes/size), hashed for duplicate detection,
   staged in `temporary/`, and atomically moved to `documents/` on confirm.
-- **Browse**: `📄 فهرست فایل‌ها` with filter buttons `🗂 همه / 🟢 فعال / 🚫 غیرفعال
-  / ⚠️ بدون فایل` and pagination (8 per page). `⚠️` marks rows whose stored file
-  is missing from disk.
-- **Search**: `🔍 جستجوی عنوان` searches titles and descriptions (first 8 hits).
+- **Browse**: `📋 فهرست فایل‌ها` with filter buttons `🗂 همه / 🟢 فعال / 🚫 غیرفعال
+  / ⚠️ بدون فایل` and pagination (8 per page). The detail screen warns if the
+  stored file is missing from disk.
+- **Search**: `🔍 جستجوی عنوان` searches titles and descriptions, paginates
+  matching results, and keeps the query when returning from a result's detail.
 - **Review queue**: `♻️ بازگرداندن فایل‌های غیرفعال` lists deactivated documents;
   open one and press `♻️ بازیابی فایل` to restore it.
-- **Edit**: title, description (send blank to clear), category, material type,
-  access level (`عمومی` / `ویژه دانشجویان علوم پزشکی اصفهان`). Every change is
-  audited.
+- **Edit**: title, description, category, material type, and access level
+  (`عمومی` / `ویژه دانشجویان علوم پزشکی اصفهان`). Audit logging is
+  best effort; see the audit log section.
 - **Deactivate / restore**: soft delete — hidden from the library, restorable.
-- **Delete permanently**: only after an explicit confirmation screen; removes the
-  DB row (and its download log rows) and the stored file.
+- **Delete permanently**: the normal UI shows a confirmation screen; deletion
+  removes the DB row (and its download log rows), then attempts to remove the stored file.
+  If file deletion fails, a warning is logged and an orphan file can remain.
 - **Download counts** are shown on the detail screen, and the statistics screen
   ranks the top files.
 
 ## 3. User management
 
-- **Search** by numeric Telegram ID (`6094930586`) or username (`@ali`, case
+- **Search** by numeric Telegram ID (`123456789`, for example) or username (`@ali`, case
   insensitive); plain text falls back to a substring search.
 - **Profile**: Telegram ID, username, name, self-declared student status, ban
   status + reason, registration date, last activity, download count, and the
   admin note.
 - **Student override**: `✏️ تغییر وضعیت دانشجویی` → student / non-student /
   reset to *unanswered*. This never claims verification — the status is
-  self-declared, and the change is recorded as `user_student_override`.
+  self-declared, and the change is logged as `user_student_override` when the
+  best-effort audit write succeeds. Old answer buttons cannot undo an override;
+  resetting to unanswered lets the user declare a status again.
 - **Ban / unban**: `🚫 مسدودسازی` collects an optional reason, then asks for
   confirmation; `✅ رفع مسدودی` confirms before applying. The profile then shows
   the reason and the ban date.
@@ -90,7 +94,7 @@ dashboard. Open it with `/admin`. Only the Telegram IDs listed in `ADMIN_IDS`
   (navigation and delivery) and the onboarding callbacks. The user receives a
   Persian ban screen with the reason; no file is sent and no download is
   counted. Unbanning restores access on the next interaction.
-- **Ban metadata:** `is_banned`, `ban_reason`, `banned_at`, plus an
+- **Ban metadata:** `is_banned`, `ban_reason`, `banned_at`, plus a best-effort
   `admin_actions` row naming the administrator who applied or lifted the ban.
 - **Administrators are exempt** from the ban gate, so a mistakenly banned admin
   can still open `/admin` and lift the ban. Manage this carefully: the exemption
@@ -99,13 +103,7 @@ dashboard. Open it with `/admin`. Only the Telegram IDs listed in `ADMIN_IDS`
   send `-` to remove it.
 - Lists: `🕒 کاربران اخیر`, `🚫 کاربران مسدود`, `🎓 دانشجویان`, paginated.
 
-## 4. Content management
-
-`📝 مدیریت محتوا` is the content-oriented hub: it links to category management
-and the document metadata editor. New files are uploaded from section 3
-(`افزودن فایل`), which is reachable from here in one tap.
-
-## 5. Statistics
+## 4. Statistics
 
 **`📊 آمار` → the snapshot screen**, refreshed with `🔄 به‌روزرسانی`:
 
@@ -127,12 +125,14 @@ immediately. Anything else is a substring search and comes back as a paginated
 result list; opening a result keeps the query, so paging back works without
 retyping it.
 
-## 6. Audit log
+## 5. Audit log
 
-Every mutation writes an append-only row to `admin_actions` (action name,
-target id, details, admin id, timestamp). `🧾 گزارش اقدامات` renders the newest
-records with Persian labels and local timestamps, paginated (10 per page).
-Examples recorded: `document_upload`, `document_delete`, `category_create`,
+Mutations attempt to append a row to `admin_actions` (action name, target id,
+details, admin id, timestamp). The audit write is separate from the mutation:
+a failure is logged but does not roll back the action, so this is not a complete
+or tamper-proof compliance trail. Monitor the application logs for audit failures.
+`🧾 گزارش اقدامات` renders the newest records with Persian labels and local
+timestamps, paginated (10 per page). Examples recorded: `document_upload`, `document_delete`, `category_create`,
 `category_deactivate`, `user_ban`, `user_unban`, `user_student_override`,
 `document_change_access`, and more. You can also query the table directly:
 
@@ -148,23 +148,28 @@ Multi-step operations share one maintainable mechanism
 
 - One active prompt per admin, tagged by *kind* (create-name, rename, order,
   description, search, ban reason, note, upload steps, document edits).
-- Prompts expire after 30 minutes; starting another prompt, opening the panel,
-  or navigating clears them, so a stale keyboard cannot apply old text to a new
-  action.
-- Every prompt screen carries `❌ لغو`; nothing destructive happens without a
-  confirmation screen.
+- Text prompts expire after 30 minutes. Most completed prompts are consumed;
+  search retains context for further queries or paging. Starting another action,
+  opening the panel, or navigating away clears stale prompts and cancels staged
+  uploads. Upload session state itself is in memory and disappears on restart.
+- Prompts provide a cancel or back path. Category deactivation, permanent
+  deletion and ban/unban show confirmation screens; document deactivation and
+  access overrides apply from their action buttons. Ban confirmation is bound to
+  the pending target. Other confirmation callbacks are not bound to a server-side
+  nonce and may still work from an old message; use current screens carefully.
 - Actions are routed through a single `AdminRouter` (declarative
   `action → handler` table with typed arguments), so no two modules duplicate
   dispatch logic. Handlers render screens; services own the rules and audit.
-- All text is HTML-escaped before it is sent (titles, descriptions, notes and
-  usernames echoed back), so an admin-entered `<` or `&` can never break a
-  message or inject formatting.
+- Text screens use a common HTML-escaping renderer. File captions and callback
+  alerts use plain text; existing HTML entities are interpreted by the renderer.
 
 ## Configuration
 
-```
-ADMIN_IDS=6094930586,163670493     # comma-separated Telegram user IDs
+```dotenv
+# Replace the examples with Telegram user IDs that you control.
+ADMIN_IDS=123456789,234567890
 ```
 
-Admins do not need to complete ordinary onboarding (channel membership, student
-question) to use `/admin`; the panel stays reachable before and after.
+`ADMIN_IDS` is required and has no built-in defaults. Admin operations work only
+in private chats. Admins do not need to complete ordinary onboarding (channel
+membership, student question) to use `/admin`; they also have full library access.

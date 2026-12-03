@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from broca_bot.services.admin_upload import AdminUploadService, UploadError, UploadStep
@@ -17,8 +19,11 @@ def storage(tmp_path):
 
 
 @pytest.fixture
-def service(repos, storage):
-    return AdminUploadService(repos, storage, UploadPolicy(max_size_bytes=1024 * 1024))
+def service(repos, storage, settings):
+    test_settings = replace(settings, admin_ids=frozenset({1}))
+    return AdminUploadService(
+        repos, storage, UploadPolicy(max_size_bytes=1024 * 1024), test_settings
+    )
 
 
 @pytest.fixture
@@ -62,7 +67,7 @@ async def test_start_creates_session(service):
 async def test_category_options_show_full_paths(service, repos):
     root = repos.categories.create("علوم پایه")
     child = repos.categories.create("ترم اول", parent_id=root.id)
-    options, page, total = await service.category_options(0)
+    options, page, total = await service.category_options(0, admin_id=1)
     labels = {opt.id: opt.label for opt in options}
     assert labels[child.id] == "علوم پایه / ترم اول"
     assert page == 0 and total == 1

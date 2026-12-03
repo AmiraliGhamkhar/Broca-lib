@@ -22,6 +22,7 @@ from tests.doubles import (
     FakeClient,
     FakeEvent,
     FakeMembership,
+    button_data,
     find_callback_handler,
     find_message_handler,
 )
@@ -119,10 +120,10 @@ def keys(event) -> list[str]:
 def callbacks(event) -> set[bytes]:
     out = event.edits or event.replies
     return {
-        b.type.data
+        data
         for row in (out[-1][1] or [])
-        for b in row
-        if getattr(b, "type", None) is not None and getattr(b.type, "data", None)
+        for button in row
+        if (data := button_data(button)) is not None
     }
 
 
@@ -141,7 +142,8 @@ async def test_start_onboards_with_the_join_screen_first(client, membership):
     text = view(event)
     assert "خوش آمدید" in text and "عضویت" in text
     assert callbacks(event)  # join + check buttons are present
-    assert event.reply_markups, "the persistent library keyboard is attached"
+    reply_keyboard = event.replies[0][1]
+    assert reply_keyboard[0][0].button.text == texts.LIBRARY_BUTTON
 
 
 async def test_not_a_member_cannot_open_the_library(client, catalogue, membership):
@@ -216,9 +218,7 @@ async def test_non_student_sees_only_public_documents(client, catalogue, members
 # --- the five forbidden ways to obtain a restricted file ---------------------
 
 
-async def test_direct_document_id_is_denied_for_non_students(
-    client, catalogue, membership
-):
+async def test_direct_document_id_is_denied_for_non_students(client, catalogue, membership):
     await start(client)
     membership.result = MembershipResult(MembershipStatus.MEMBER)
     await press(client, texts.MEMBERSHIP_CALLBACK_DATA)
@@ -302,9 +302,7 @@ async def test_old_callback_for_a_deactivated_document_is_rejected(
     assert client.sent_files == []
 
 
-async def test_stale_category_button_recovers_instead_of_failing(
-    client, catalogue, membership
-):
+async def test_stale_category_button_recovers_instead_of_failing(client, catalogue, membership):
     await start(client)
     membership.result = MembershipResult(MembershipStatus.MEMBER)
     await press(client, texts.MEMBERSHIP_CALLBACK_DATA)
@@ -346,9 +344,7 @@ async def test_access_revoked_between_view_and_press_is_denied(
     assert client.sent_files == []
 
 
-async def test_membership_lost_between_view_and_press_is_denied(
-    client, catalogue, membership
-):
+async def test_membership_lost_between_view_and_press_is_denied(client, catalogue, membership):
     await start(client)
     membership.result = MembershipResult(MembershipStatus.MEMBER)
     await press(client, texts.MEMBERSHIP_CALLBACK_DATA)
@@ -386,9 +382,7 @@ async def test_malformed_callbacks_are_ignored_safely(client, catalogue, members
 # --- UX requirements ---------------------------------------------------------
 
 
-async def test_every_nested_library_screen_offers_back_and_home(
-    client, catalogue, membership
-):
+async def test_every_nested_library_screen_offers_back_and_home(client, catalogue, membership):
     await start(client)
     membership.result = MembershipResult(MembershipStatus.MEMBER)
     await press(client, texts.MEMBERSHIP_CALLBACK_DATA)
@@ -509,9 +503,7 @@ async def test_service_reports_chain_visibility_separately_from_content(repos, s
 async def test_delivery_claim_is_per_user_and_document(repos, settings):
     service = LibraryService(
         repos,
-        OnboardingService(
-            repos.users, FakeMembership(MembershipResult(MembershipStatus.MEMBER))
-        ),
+        OnboardingService(repos.users, FakeMembership(MembershipResult(MembershipStatus.MEMBER))),
     )
     assert service.begin_delivery(1, 10, now=1000.0) is True
     assert service.begin_delivery(1, 10, now=1001.0) is False
@@ -582,7 +574,7 @@ async def test_every_sent_message_uses_html_parse_mode(client, catalogue, member
     membership.result = MembershipResult(MembershipStatus.MEMBER)
     await press(client, texts.MEMBERSHIP_CALLBACK_DATA)
     await press(client, texts.STUDENT_YES_CALLBACK_DATA)
-    events = [
+    events: list[FakeCallbackEvent | FakeEvent] = [
         await press(client, texts.LIBRARY_CALLBACK_DATA),
         await press(client, f"broca:lib:cat:{catalogue['subject'].id}:0:0"),
         await press(client, b"broca:lib:cat:999999:0:0"),
@@ -606,20 +598,14 @@ async def test_escape_is_idempotent():
 
 async def test_admin_panel_echoes_hostile_text_as_literal_characters(client, repos, settings):
     """Admin-entered text reaches the panel escaped *and* HTML-parsed."""
+    from typing import cast
+
     from telethon.extensions.html import parse as html_parse
 
     from broca_bot.handlers.admin_core import AdminPresenter, AdminServices
 
-    services = AdminServices(
-        version="test",
-        categories=None,
-        documents=None,
-        users=None,
-        stats=None,
-        audit=None,
-        upload=None,
-        storage=None,
-    )
+    # This renderer test does not invoke any of the service methods.
+    services = cast(AdminServices, object())
     presenter = AdminPresenter(client, settings, services)
     from broca_bot.handlers.admin_core import Screen
 

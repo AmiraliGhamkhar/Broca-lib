@@ -36,6 +36,7 @@ def test_check_missing_token(valid_env, monkeypatch, capsys):
 def test_check_data_dir_inside_repo(valid_env, monkeypatch):
     from broca_bot.config import _REPO_ROOT
 
+    assert _REPO_ROOT is not None
     _set_env(monkeypatch, valid_env(BROCA_DATA_DIR=str(_REPO_ROOT / "data")))
     assert main_mod.main(["--check"]) == 2
 
@@ -90,3 +91,18 @@ async def test_signal_handlers_set_stop():
         for sig in installed:
             loop.remove_signal_handler(sig)
     assert stop.is_set()
+
+
+def test_run_reports_unusable_instance_lock(valid_env, monkeypatch):
+    from broca_bot.config import load_settings
+    from broca_bot.utils.paths import ensure_data_dirs
+
+    env = valid_env()
+    _set_env(monkeypatch, env)
+    settings = load_settings(env)
+    ensure_data_dirs(settings)
+    target = settings.data_dir / "keep.txt"
+    target.write_text("keep")
+    settings.lock_path.symlink_to(target)
+    assert main_mod.main([]) == 2
+    assert target.read_text() == "keep"

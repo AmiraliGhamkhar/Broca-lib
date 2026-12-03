@@ -24,9 +24,10 @@ from __future__ import annotations
 import logging
 
 from telethon import events
-from telethon.errors import RPCError
+from telethon.errors import FloodWaitError, RPCError
 
 from broca_bot import texts
+from broca_bot.utils.formatting import truncate_telegram
 
 logger = logging.getLogger(__name__)
 
@@ -46,18 +47,25 @@ async def send_text(
     to (falling back to a reply), ``False`` always sends a new message, and
     ``None`` edits only when the event is a button press.
     """
-    payload = texts.escaped(message)
+    payload = texts.escaped(truncate_telegram(message, 4000))
+    # Telethon's send_message supports `buttons`, not `reply_markup`, and
+    # Telegram cannot attach inline and reply keyboards to the same message.
+    # Install the persistent reply keyboard separately, then send the screen.
+    if reply_markup is not None:
+        await event.reply(
+            texts.escaped(texts.REPLY_KEYBOARD_HINT), buttons=reply_markup, parse_mode=PARSE_MODE
+        )
     should_edit = isinstance(event, events.CallbackQuery.Event) if edit is None else edit
     if should_edit:
         try:
             await event.edit(payload, buttons=buttons, parse_mode=PARSE_MODE)
             return
+        except FloodWaitError as exc:
+            logger.warning("Telegram message rate limit: retry after %s seconds", exc.seconds)
+            return
         except RPCError as exc:
             logger.debug("edit failed (%s); replying instead", exc)
-    kwargs = {"buttons": buttons, "parse_mode": PARSE_MODE}
-    if reply_markup is not None:
-        kwargs["reply_markup"] = reply_markup
-    await event.reply(payload, **kwargs)
+    await event.reply(payload, buttons=buttons, parse_mode=PARSE_MODE)
 
 
 async def answer(event, message: str | None = None, *, alert: bool = False) -> None:
@@ -67,6 +75,8 @@ async def answer(event, message: str | None = None, *, alert: bool = False) -> N
     string literally — so *message* is deliberately not escaped here. Escaping it
     would make popups read ``&amp;``. Keep these strings free of user data.
     """
+    if not callable(getattr(event, "answer", None)):
+        return
     try:
         if message is None:
             await event.answer()

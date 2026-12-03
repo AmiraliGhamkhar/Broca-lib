@@ -25,8 +25,13 @@ def _make_doc(repos, category, **overrides):
 
 def test_insert_document(repos, category):
     document = _make_doc(
-        repos, category, material_type="lecture_notes", access_level="isfahan_students",
-        file_size=1234, mime_type="application/pdf", file_extension=".pdf",
+        repos,
+        category,
+        material_type="lecture_notes",
+        access_level="isfahan_students",
+        file_size=1234,
+        mime_type="application/pdf",
+        file_extension=".pdf",
     )
     assert document.id > 0
     assert document.material_type == "lecture_notes"

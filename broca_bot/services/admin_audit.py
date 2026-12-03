@@ -1,8 +1,8 @@
 """Admin audit trail: paginated, human-labelled view of ``admin_actions``.
 
-The log itself is append-only and written by every service mutation. This service
-only reads it and maps stable action names to Persian descriptions; unknown
-actions (e.g. from a newer version) are still shown verbatim rather than hidden.
+Services attempt separate, best-effort audit writes when mutations succeed.
+This service reads the log and maps stable action names to Persian descriptions;
+unknown actions (e.g. from a newer version) are shown rather than hidden.
 """
 
 from __future__ import annotations
@@ -99,7 +99,7 @@ class AdminAuditService(AdminService):
             moment = datetime.fromisoformat(iso_timestamp)
         except ValueError:
             return iso_timestamp
-        tz = self._settings.app_timezone
+        tz = self.settings.app_timezone
         try:
             local = moment.astimezone(tz)
         except (ValueError, OverflowError):

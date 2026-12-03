@@ -1,6 +1,6 @@
 """Centralized configuration loaded from environment variables.
 
-Required variables: ``BOT_TOKEN``, ``API_ID``, ``API_HASH``.
+Required variables: ``BOT_TOKEN``, ``API_ID``, ``API_HASH``, ``ADMIN_IDS``.
 Optional variables have documented defaults (see ``.env.example``).
 A local ``.env`` file is supported for development; real environment
 variables always take precedence over ``.env`` values.
@@ -11,18 +11,19 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from broca_bot.utils.env_file import load_env_file
+from broca_bot.utils.formatting import parse_sqlite_id
 
-DEFAULT_ADMIN_IDS = "6094930586,163670493"
 DEFAULT_CHANNEL_USERNAME = "@BrocaMed"
 DEFAULT_DATA_DIR = "~/broca-data"
 DEFAULT_TIMEZONE = "Asia/Tehran"
 DEFAULT_LOG_LEVEL = "INFO"
 DEFAULT_MAX_UPLOAD_MB = 50
+MAX_TELEGRAM_UPLOAD_MB = 2000
 
 _VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 _CHANNEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,30}[A-Za-z0-9]$")
@@ -47,9 +48,9 @@ _REPO_ROOT = _find_repo_root()
 class Settings:
     """Validated, immutable application settings."""
 
-    bot_token: str
+    bot_token: str = field(repr=False)
     api_id: int
-    api_hash: str
+    api_hash: str = field(repr=False)
     admin_ids: frozenset[int]
     channel_username: str
     data_dir: Path
@@ -107,10 +108,8 @@ def _parse_admin_ids(raw: str) -> frozenset[int]:
         token = part.strip()
         if not token:
             continue
-        if not token.isdigit():
-            raise ValueError(f"invalid admin ID {token!r} (expected a positive integer)")
-        value = int(token)
-        if value <= 0:
+        value = parse_sqlite_id(token)
+        if value is None:
             raise ValueError(f"invalid admin ID {token!r} (expected a positive integer)")
         ids.add(value)
     if not ids:
@@ -122,7 +121,7 @@ def _normalize_channel(raw: str) -> str:
     name = raw.strip()
     for prefix in ("https://t.me/", "http://t.me/", "t.me/"):
         if name.startswith(prefix):
-            name = name[len(prefix):]
+            name = name[len(prefix) :]
             break
     name = name.lstrip("@").strip("/")
     if not _CHANNEL_RE.match(name):
@@ -151,17 +150,26 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     bot_token = (env.get("BOT_TOKEN") or "").strip()
     if not bot_token:
         errors.append("BOT_TOKEN is required (get it from @BotFather).")
-    elif ":" not in bot_token:
-        errors.append("BOT_TOKEN looks invalid (expected the 123456:ABC... form).")
+    else:
+        bot_id_part, sep, secret_part = bot_token.partition(":")
+        if (
+            not sep
+            or parse_sqlite_id(bot_id_part) is None
+            or not secret_part
+            or any(ch.isspace() for ch in bot_token)
+        ):
+            errors.append("BOT_TOKEN looks invalid (expected the 123456:ABC... form).")
 
     api_id = 0
     raw_api_id = (env.get("API_ID") or "").strip()
     if not raw_api_id:
         errors.append("API_ID is required (get it from https://my.telegram.org).")
-    elif not raw_api_id.isdigit() or int(raw_api_id) <= 0:
-        errors.append(f"API_ID must be a positive integer, got {raw_api_id!r}.")
     else:
-        api_id = int(raw_api_id)
+        parsed_api_id = parse_sqlite_id(raw_api_id)
+        if parsed_api_id is None or parsed_api_id > 2_147_483_647:
+            errors.append(f"API_ID must be a positive 32-bit integer, got {raw_api_id!r}.")
+        else:
+            api_id = parsed_api_id
 
     api_hash = (env.get("API_HASH") or "").strip()
     if not api_hash:
@@ -169,7 +177,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
 
     admin_ids: frozenset[int] = frozenset()
     try:
-        admin_ids = _parse_admin_ids(env.get("ADMIN_IDS") or DEFAULT_ADMIN_IDS)
+        admin_ids = _parse_admin_ids(env.get("ADMIN_IDS") or "")
     except ValueError as exc:
         errors.append(f"ADMIN_IDS: {exc}")
 
@@ -202,13 +210,14 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     max_upload_mb = DEFAULT_MAX_UPLOAD_MB
     raw_max_upload = (env.get("BROCA_MAX_UPLOAD_MB") or "").strip()
     if raw_max_upload:
-        if not raw_max_upload.isdigit() or int(raw_max_upload) <= 0:
+        parsed_max_upload = parse_sqlite_id(raw_max_upload)
+        if parsed_max_upload is None or parsed_max_upload > MAX_TELEGRAM_UPLOAD_MB:
             errors.append(
-                "BROCA_MAX_UPLOAD_MB must be a positive integer (megabytes), "
-                f"got {raw_max_upload!r}."
+                f"BROCA_MAX_UPLOAD_MB must be between 1 and {MAX_TELEGRAM_UPLOAD_MB} "
+                f"(megabytes), got {raw_max_upload!r}."
             )
         else:
-            max_upload_mb = int(raw_max_upload)
+            max_upload_mb = parsed_max_upload
 
     if errors:
         raise ConfigError("Invalid configuration:\n  - " + "\n  - ".join(errors))

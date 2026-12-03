@@ -20,6 +20,7 @@ from tests.doubles import (
     FakeMembership,
     find_admin_router,
     find_callback_handler,
+    require_button_data,
 )
 
 ADMIN = 6094930586
@@ -61,7 +62,7 @@ def screen(event) -> str:
 
 def buttons(event) -> set[bytes]:
     out = event.edits or event.replies
-    return {b.type.data for row in (out[0][1] or []) for b in row}
+    return {require_button_data(b) for row in (out[0][1] or []) for b in row}
 
 
 @pytest.fixture
@@ -313,9 +314,9 @@ async def test_opening_a_result_keeps_the_search_context(client, repos):
     # Open a profile from page 1, then ask for page 2: still the same query.
     await click(client, b"broca:adm:user:8001:recent:0")
     page_two = await click(client, b"broca:adm:usearchp:1")
-    assert texts.USER_SEARCH_RESULTS.format(
-        query="g", page=2, total_pages=3, total=20
-    ) in screen(page_two)
+    assert texts.USER_SEARCH_RESULTS.format(query="g", page=2, total_pages=3, total=20) in screen(
+        page_two
+    )
 
 
 def event_has_alert(event) -> bool:

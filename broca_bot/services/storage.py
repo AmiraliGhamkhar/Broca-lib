@@ -35,18 +35,24 @@ class DocumentStorage:
 
     def resolve(self, stored_file_path: str | None) -> Path | None:
         """Return the absolute file path if it is safe and exists, else ``None``."""
-        if not stored_file_path:
+        if not stored_file_path or "\x00" in stored_file_path:
             return None
-        candidate = (self._base / stored_file_path).resolve()
-        if not candidate.is_relative_to(self._base):
-            return None  # traversal attempt or absolute path outside the base
-        if not candidate.is_file():
+        relative = Path(stored_file_path)
+        if relative.is_absolute():
+            return None
+        try:
+            candidate = (self._base / relative).resolve()
+            if not candidate.is_relative_to(self._base) or not candidate.is_file():
+                return None
+        except (OSError, RuntimeError, ValueError):
             return None
         return candidate
 
     def new_name(self, extension: str) -> str:
         """A unique, opaque storage filename (no user input in the path)."""
-        return f"{uuid.uuid4().hex}.{extension}"
+        if not extension or not extension.isascii() or not extension.isalnum():
+            raise StorageError("invalid_extension")
+        return f"{uuid.uuid4().hex}.{extension.lower()}"
 
     def staging_path(self, extension: str) -> Path:
         """A unique path in the staging area for an in-progress upload."""

@@ -1,14 +1,13 @@
 """Admin user handlers: search, profile, student override, bans, admin notes.
 
-Every mutation is confirmed where it matters (bans, unbans) and audited by the
-service. Student status remains **self-declared**; an override is recorded as an
-admin action, never presented as verification.
+The UI confirms bans and unbans; the service attempts best-effort audit writes.
+Student status remains **self-declared**, never presented as verification.
 """
 
 from __future__ import annotations
 
 from broca_bot import texts
-from broca_bot.handlers.admin_core import AdminPresenter, render
+from broca_bot.handlers.admin_core import AdminPresenter, FlowError, render
 from broca_bot.keyboards import admin as kbd
 from broca_bot.services.admin_users import UserFilter
 
@@ -29,9 +28,6 @@ def register(presenter: AdminPresenter) -> None:
     service = presenter.services.users
 
     # --- screens ------------------------------------------------------------
-
-    async def show_menu(event, *_args):
-        return render(texts.USER_MENU, kbd.users_menu_keyboard())
 
     async def show_list(event, filter_value: str = "recent", page_arg: str = "0"):
         user_filter = FILTERS.get(filter_value, UserFilter.RECENT)
@@ -80,9 +76,9 @@ def register(presenter: AdminPresenter) -> None:
                 total=page.total,
             )
             return render(text, kbd.search_results_keyboard(page, query))
-        return await show_detail(
-            event, str(result.user.telegram_id), "recent", "0"
-        )
+        if result.user is None:
+            return render(texts.USER_NOT_FOUND, kbd.users_menu_keyboard())
+        return await show_detail(event, str(result.user.telegram_id), "recent", "0")
 
     async def show_search_page(event, page_arg: str):
         """Pager for a multi-match search; the query rides in the prompt store."""
@@ -101,6 +97,7 @@ def register(presenter: AdminPresenter) -> None:
     ):
         profile = await service.profile(event.sender_id, int(telegram_id))
         user = profile.user
+        filter_value = filter_value if filter_value in FILTERS else "recent"
         # Keep a multi-match search context alive so "back to results" works;
         # any other active prompt is stale once a profile is opened.
         context = presenter.prompts.current(event.sender_id)
@@ -110,8 +107,7 @@ def register(presenter: AdminPresenter) -> None:
         text = texts.USER_DETAIL.format(
             telegram_id=user.telegram_id,
             username=f"@{user.username}" if user.username else texts.USER_NEVER,
-            name=" ".join(filter(None, [user.first_name, user.last_name]))
-            or texts.USER_NEVER,
+            name=" ".join(filter(None, [user.first_name, user.last_name])) or texts.USER_NEVER,
             student=_student_label(user.is_isfahan_student),
             banned=(
                 texts.USER_BANNED_YES.format(
@@ -149,6 +145,8 @@ def register(presenter: AdminPresenter) -> None:
         )
 
     async def apply_override(event, telegram_id: str, value: str):
+        if value not in {"1", "0", "x"}:
+            raise FlowError(texts.ADMIN_PENDING_EXPIRED)
         is_student = {"1": True, "0": False}.get(value)
         user = await service.set_student_status(event.sender_id, int(telegram_id), is_student)
         detail = await show_detail(event, telegram_id)
@@ -182,9 +180,7 @@ def register(presenter: AdminPresenter) -> None:
         telegram_id = int(prompt_record.extra["telegram_id"])
         reason = " ".join((event.text or "").split())
         profile = await service.profile(event.sender_id, telegram_id)
-        presenter.prompts.set(
-            event.sender_id, BAN_PENDING, telegram_id=telegram_id, reason=reason
-        )
+        presenter.prompts.set(event.sender_id, BAN_PENDING, telegram_id=telegram_id, reason=reason)
         return render(
             texts.USER_BAN_CONFIRM.format(name=_display_name(profile.user)),
             kbd.user_confirm_keyboard(
@@ -194,8 +190,11 @@ def register(presenter: AdminPresenter) -> None:
             ),
         )
 
-    async def confirm_ban_no_reason(event, telegram_id: str):
+    async def confirm_ban_no_reason(event, telegram_id: str, *_extra: str):
         """'بدون دلیل': confirm the ban without a reason."""
+        pending = presenter.prompts.get(event.sender_id, BAN_REASON)
+        if pending is None or str(pending.extra.get("telegram_id")) != telegram_id:
+            return render(texts.ADMIN_PENDING_EXPIRED, kbd.users_menu_keyboard())
         profile = await service.profile(event.sender_id, int(telegram_id))
         presenter.prompts.set(event.sender_id, BAN_PENDING, telegram_id=telegram_id, reason="")
         return render(
@@ -209,9 +208,13 @@ def register(presenter: AdminPresenter) -> None:
 
     async def apply_ban(event, telegram_id: str):
         prompt_record = presenter.prompts.current(event.sender_id)
-        reason = None
-        if prompt_record is not None and prompt_record.kind == BAN_PENDING:
-            reason = prompt_record.extra.get("reason") or None
+        if (
+            prompt_record is None
+            or prompt_record.kind != BAN_PENDING
+            or str(prompt_record.extra.get("telegram_id")) != telegram_id
+        ):
+            return render(texts.ADMIN_PENDING_EXPIRED, kbd.users_menu_keyboard())
+        reason = prompt_record.extra.get("reason") or None
         user = await service.ban(event.sender_id, int(telegram_id), reason)
         presenter.prompts.clear(event.sender_id)
         detail = await show_detail(event, telegram_id)
@@ -231,9 +234,7 @@ def register(presenter: AdminPresenter) -> None:
     async def apply_unban(event, telegram_id: str):
         user = await service.unban(event.sender_id, int(telegram_id))
         detail = await show_detail(event, telegram_id)
-        return render(
-            texts.USER_UNBAN_DONE.format(name=_display_name(user)), detail.screen.buttons
-        )
+        return render(texts.USER_UNBAN_DONE.format(name=_display_name(user)), detail.screen.buttons)
 
     # --- notes --------------------------------------------------------------
 
@@ -269,6 +270,7 @@ def register(presenter: AdminPresenter) -> None:
     presenter.add("ustud", "*", start_override, ints=(True,))
     presenter.add("ustudok", "*:*", apply_override, ints=(True, False))
     presenter.add("uban", "*", start_ban, ints=(True,))
+    presenter.add("ubanok", "*", confirm_ban_no_reason, ints=(True,))
     presenter.add("ubanok", "*:*", confirm_ban_no_reason, ints=(True, False))
     presenter.add("ubanapply", "*", apply_ban, ints=(True,))
     presenter.add("uunban", "*", start_unban, ints=(True,))

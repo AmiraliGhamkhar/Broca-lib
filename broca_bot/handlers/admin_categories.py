@@ -12,6 +12,7 @@ from broca_bot.handlers.admin_core import AdminPresenter, render
 from broca_bot.keyboards import admin as kbd
 from broca_bot.services.admin_categories import MAX_SORT_ORDER, NAME_MAX_LENGTH
 from broca_bot.services.admin_common import AdminError
+from broca_bot.utils.formatting import parse_non_negative_sqlite_int
 
 NAME = "cat_name"
 RENAME = "cat_rename"
@@ -19,6 +20,7 @@ DESCRIPTION = "cat_description"
 ORDER = "cat_order"
 
 PER_PAGE = 8
+LIST_PAGE_SIZE = 20
 
 
 def register(presenter: AdminPresenter) -> None:
@@ -26,19 +28,22 @@ def register(presenter: AdminPresenter) -> None:
 
     # --- screens ------------------------------------------------------------
 
-    async def show_menu(event, *_args):
-        return render(texts.CATEGORY_MENU, kbd.category_menu_keyboard())
-
-    def list_screen(overview):
+    def list_screen(overview, requested_page: int = 0):
         if not overview.nodes:
             return render(texts.CATEGORY_LIST_EMPTY, kbd.category_menu_keyboard())
         text = texts.CATEGORY_LIST_HEADER.format(
             total=overview.total, active=overview.active, inactive=overview.inactive
         )
-        return render(text + texts.CATEGORY_LIST_HINT, kbd.category_list_keyboard(overview.nodes))
+        total_pages = max(1, (len(overview.nodes) + LIST_PAGE_SIZE - 1) // LIST_PAGE_SIZE)
+        page = max(0, min(requested_page, total_pages - 1))
+        start = page * LIST_PAGE_SIZE
+        buttons = kbd.category_list_keyboard(
+            overview.nodes[start : start + LIST_PAGE_SIZE], page, total_pages
+        )
+        return render(text + texts.CATEGORY_LIST_HINT, buttons)
 
-    async def show_list(event, *_args):
-        return list_screen(await service.overview(event.sender_id))
+    async def show_list(event, page_arg: str = "0"):
+        return list_screen(await service.overview(event.sender_id), int(page_arg))
 
     async def show_detail(event, category_id: str, *_args):
         detail = await service.detail(event.sender_id, int(category_id))
@@ -91,9 +96,7 @@ def register(presenter: AdminPresenter) -> None:
         parent = prompt_record.extra.get("parent")
         parent_id = None if parent in (None, "root") else int(parent)
         try:
-            created = await service.create(
-                event.sender_id, name=event.text, parent_id=parent_id
-            )
+            created = await service.create(event.sender_id, name=event.text, parent_id=parent_id)
         except AdminError as exc:
             if exc.code in {"cat_invalid_name", "cat_duplicate_name", "cat_name_too_long"}:
                 # Re-ask instead of dropping the admin out of the prompt.
@@ -141,9 +144,7 @@ def register(presenter: AdminPresenter) -> None:
     async def on_description(event, prompt_record):
         category_id = int(prompt_record.extra["category_id"])
         text = (event.text or "").strip()
-        await service.set_description(
-            event.sender_id, category_id, None if text == "-" else text
-        )
+        await service.set_description(event.sender_id, category_id, None if text == "-" else text)
         return await show_detail(event, str(category_id))
 
     async def start_order(event, category_id: str):
@@ -159,14 +160,18 @@ def register(presenter: AdminPresenter) -> None:
     async def on_order(event, prompt_record):
         category_id = int(prompt_record.extra["category_id"])
         raw = (event.text or "").strip()
-        if not raw.isdigit() or int(raw) > MAX_SORT_ORDER:
-            return render(
-                "⚠️ " + texts.ADMIN_ERROR_MESSAGES["cat_invalid_order"].format(
-                    max_order=MAX_SORT_ORDER
-                ),
+        order = parse_non_negative_sqlite_int(raw)
+        if order is None or order > MAX_SORT_ORDER:
+            screen = presenter.prompt(
+                event,
+                ORDER,
+                "⚠️ "
+                + texts.ADMIN_ERROR_MESSAGES["cat_invalid_order"].format(max_order=MAX_SORT_ORDER),
                 kbd.cancel_keyboard(f"cat:{category_id}"),
+                category_id=category_id,
             )
-        await service.set_sort_order(event.sender_id, category_id, int(raw))
+            return render(screen.text, screen.buttons)
+        await service.set_sort_order(event.sender_id, category_id, order)
         return await show_detail(event, str(category_id))
 
     # --- move (re-parent) ---------------------------------------------------
@@ -175,9 +180,7 @@ def register(presenter: AdminPresenter) -> None:
         category_id_int = int(category_id)
         current = await service.require_category(event.sender_id, category_id_int)
         presenter.prompts.clear(event.sender_id)
-        options = await service.options(
-            event.sender_id, exclude_subtree_of=category_id_int
-        )
+        options = await service.options(event.sender_id, exclude_subtree_of=category_id_int)
         # Moving to the current parent is a no-op; hide it.
         options = [o for o in options if o[0] != current.parent_id]
         page_options, page, total = _paginate(options, int(page_arg))
@@ -263,6 +266,7 @@ def register(presenter: AdminPresenter) -> None:
     # --- wiring -------------------------------------------------------------
 
     presenter.add("catlist", "", show_list)
+    presenter.add("catlist", "*", show_list, ints=(True,))
     presenter.add("catnew", "", start_create)
     presenter.add("catnew", "*", start_create, ints=(False,))
     presenter.add("catnewpg", "*", show_create_page, ints=(True,))

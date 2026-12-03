@@ -202,7 +202,7 @@ async def test_total_downloads_counter_per_period(stats, repos):
 # --- aggregation happens in SQL ---------------------------------------------
 
 
-async def test_stats_never_loads_tables(repos, settings, storage):
+async def test_stats_never_loads_tables(repos, settings, storage, monkeypatch):
     """The snapshot must not read entire tables into Python.
 
     ``Database.connection`` is instrumented to count fetched rows; a whole-table
@@ -260,12 +260,9 @@ async def test_stats_never_loads_tables(repos, settings, storage):
         with original_fetchall(db_self) as conn:
             yield CountingConn(conn)
 
-    Database.connection = counting_connection
-    try:
-        stats = AdminStatsService(repos, settings, storage)
-        view = await stats.snapshot(ADMIN)
-    finally:
-        Database.connection = original_fetchall
+    monkeypatch.setattr(Database, "connection", counting_connection)
+    stats = AdminStatsService(repos, settings, storage)
+    view = await stats.snapshot(ADMIN)
 
     assert view.documents.total == 300
     assert view.users.total == 300

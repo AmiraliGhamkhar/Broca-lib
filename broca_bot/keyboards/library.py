@@ -101,9 +101,7 @@ def category_keyboard(view: LibraryView) -> list[list[Button]]:
         )
 
     back = (
-        category_callback(view.parent_id, 0, 0)
-        if view.parent_id is not None
-        else home_callback()
+        category_callback(view.parent_id, 0, 0) if view.parent_id is not None else home_callback()
     )
     rows.append(
         [Button.inline(texts.BACK_BUTTON, back), Button.inline(texts.HOME_BUTTON, home_callback())]

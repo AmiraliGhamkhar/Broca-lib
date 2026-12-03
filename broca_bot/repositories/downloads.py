@@ -123,9 +123,7 @@ class DownloadsRepository:
             )
 
     @wrap_db_errors
-    def recent(
-        self, *, limit: int = 10, offset: int = 0
-    ) -> list[RecentDownload]:
+    def recent(self, *, limit: int = 10, offset: int = 0) -> list[RecentDownload]:
         """Newest downloads with their document/user labels (one JOIN query).
 
         Recent-activity feed: rows come back already labelled, so rendering a
@@ -181,8 +179,7 @@ class DownloadsRepository:
                 """
                 SELECT substr(downloaded_at, 1, 10) AS day, COUNT(*) AS total
                 FROM downloads
-                WHERE substr(downloaded_at, 1, 19) >=
-                      strftime('%Y-%m-%dT%H:%M:%S', 'now', ?)
+                WHERE downloaded_at >= strftime('%Y-%m-%dT00:00:00', 'now', ?)
                 GROUP BY day
                 ORDER BY day
                 """,

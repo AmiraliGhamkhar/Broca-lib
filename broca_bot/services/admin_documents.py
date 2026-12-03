@@ -2,11 +2,11 @@
 
 Phase 5 introduced upload + basic edits. Phase 6 generalizes the panel: a
 filterable, paginated document browser (all / active / inactive / no-file),
-title search, a **deactivation review queue**, safe (de)activation, permanent
-deletion behind explicit confirmation, and full metadata editing with category,
-material type, and access-level changes.
+title search, a **deactivation review queue**, (de)activation, a permanent
+deletion confirmation screen, and metadata editing with category, material type,
+and access-level changes.
 
-All mutations are audited. Access levels and material types are validated
+Mutations attempt best-effort audit writes. Access levels and material types are validated
 against the canonical tuples in ``repositories.documents`` — the same values the
 library enforces — never against strings invented in a handler.
 """
@@ -18,18 +18,18 @@ import logging
 from dataclasses import dataclass
 from enum import Enum
 
+from broca_bot.config import Settings
 from broca_bot.repositories import Repositories
 from broca_bot.repositories.documents import ACCESS_LEVELS, MATERIAL_TYPES
 from broca_bot.repositories.models import Document
 from broca_bot.services.admin_common import AdminError, AdminService, human_size
 from broca_bot.services.category_tree import category_paths
+from broca_bot.services.file_validation import DESCRIPTION_MAX_LENGTH, TITLE_MAX_LENGTH
 from broca_bot.services.storage import DocumentStorage, StorageError
 
 logger = logging.getLogger(__name__)
 
 DOCUMENT_PAGE_SIZE = 8
-TITLE_MAX_LENGTH = 200
-DESCRIPTION_MAX_LENGTH = 1000
 
 
 class DocumentFilter(Enum):
@@ -74,23 +74,20 @@ class DocumentError(AdminError):
 
 
 class AdminDocumentService(AdminService):
-    def __init__(self, repos: Repositories, storage: DocumentStorage, settings=None) -> None:
-        super().__init__(repos, settings)  # type: ignore[arg-type]
+    def __init__(
+        self, repos: Repositories, storage: DocumentStorage, settings: Settings | None = None
+    ) -> None:
+        super().__init__(repos, settings)
         self._storage = storage
         self._edits: dict[int, EditSession] = {}
         # Settings may be injected later via ``bind_settings`` (registration).
 
     # --- wiring -------------------------------------------------------------
 
-    def bind_settings(self, settings) -> AdminDocumentService:
+    def bind_settings(self, settings: Settings) -> AdminDocumentService:
         """Attach the validated ``Settings`` (needed for the admin check)."""
         self._settings = settings
         return self
-
-    def _authorize(self, admin_id: int | None) -> int:
-        if self._settings is None:  # defensive: never run unauthenticated
-            raise AdminError("not_authorized")
-        return super()._authorize(admin_id)
 
     # --- browsing / search --------------------------------------------------
 
@@ -138,17 +135,15 @@ class AdminDocumentService(AdminService):
     ) -> DocumentPage:
         """Deactivated documents awaiting restore — newest first."""
         self._authorize(admin_id)
-        return await self.list_documents(
-            admin_id, page, page_size, filter=DocumentFilter.INACTIVE
-        )
+        return await self.list_documents(admin_id, page, page_size, filter=DocumentFilter.INACTIVE)
 
     async def get(self, admin_id: int | None, document_id: int) -> Document | None:
         self._authorize(admin_id)
         return await asyncio.to_thread(self._repos.documents.get_by_id, document_id)
 
     async def detail(self, admin_id: int | None, document_id: int) -> DocumentDetail:
-        self._authorize(admin_id)
-        document = await self._require_document(admin_id, document_id)
+        admin = self._authorize(admin_id)
+        document = await self._require_document(admin, document_id)
         categories = await asyncio.to_thread(self._repos.categories.list_all, active_only=False)
         label = category_paths(categories).get(document.category_id, "—")
         has_file = self._file_exists(document)
@@ -204,9 +199,7 @@ class AdminDocumentService(AdminService):
             logger.warning(
                 "document id=%s row deleted but file cleanup failed: %s", document_id, exc.code
             )
-        await self._audit(
-            admin, "document_delete", target_id=document_id, details=document.title
-        )
+        await self._audit(admin, "document_delete", target_id=document_id, details=document.title)
         self.cancel_edit(admin_id)
         return True
 
@@ -306,9 +299,7 @@ class AdminDocumentService(AdminService):
             raise AdminError("not_found")
         return document
 
-    async def _apply(
-        self, admin_id: int, document_id: int, action: str, **fields
-    ) -> Document:
+    async def _apply(self, admin_id: int, document_id: int, action: str, **fields) -> Document:
         await self._require_document(admin_id, document_id)
         if "access_level" in fields:
             await asyncio.to_thread(
@@ -319,9 +310,7 @@ class AdminDocumentService(AdminService):
         description = fields.get("description")
         if description is not None and not description.strip():
             # An empty description clears the column; ``update`` skips None.
-            await asyncio.to_thread(
-                self._repos.documents.update, document_id, description=""
-            )
+            await asyncio.to_thread(self._repos.documents.update, document_id, description="")
             fields.pop("description")
         if fields:
             await asyncio.to_thread(self._repos.documents.update, document_id, **fields)

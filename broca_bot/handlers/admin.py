@@ -17,17 +17,6 @@ from broca_bot.handlers.rendering import send_text
 from broca_bot.keyboards import admin as kbd
 
 
-async def _cancel_everything(presenter: AdminPresenter, admin_id: int) -> None:
-    presenter.prompts.clear(admin_id)
-    document_service = presenter.services.documents
-    if document_service.get_edit(admin_id) is not None:
-        document_service.cancel_edit(admin_id)
-    upload = presenter.services.upload
-    if upload.get(admin_id) is not None:
-        # Removes the in-progress upload session and its staged file.
-        await upload.cancel(admin_id)
-
-
 def register(client: TelegramClient, settings: Settings, services: AdminServices) -> AdminPresenter:
     presenter = AdminPresenter(client=client, settings=settings, services=services)
     _register_navigation(presenter)
@@ -36,43 +25,41 @@ def register(client: TelegramClient, settings: Settings, services: AdminServices
 
 def _register_navigation(presenter: AdminPresenter) -> None:
     async def on_admin(event: events.NewMessage.Event):
-        if not presenter.settings.is_admin(event.sender_id):
+        if not presenter.authorized(event):
             await send_text(event, texts.ADMIN_ONLY)
             return
-        await _cancel_everything(presenter, event.sender_id)
+        await presenter.cancel_sessions(event.sender_id)
         screen = presenter.panel_screen()
         await presenter.reply(event, screen)
 
     async def on_panel(event, *_args):
-        presenter.prompts.clear(event.sender_id)
+        await presenter.cancel_sessions(event.sender_id)
         screen = presenter.panel_screen()
         return render(screen.text, screen.buttons)
 
     async def on_categories(event, *_args):
-        presenter.prompts.clear(event.sender_id)
+        await presenter.cancel_sessions(event.sender_id)
         return render(texts.CATEGORY_MENU, kbd.category_menu_keyboard())
 
     async def on_documents(event, *_args):
-        presenter.prompts.clear(event.sender_id)
+        await presenter.cancel_sessions(event.sender_id)
         return render(texts.DOCUMENT_MENU, kbd.documents_menu_keyboard())
 
     async def on_users(event, *_args):
-        presenter.prompts.clear(event.sender_id)
+        await presenter.cancel_sessions(event.sender_id)
         return render(texts.USER_MENU, kbd.users_menu_keyboard())
 
     async def on_exit(event, *_args):
-        presenter.prompts.clear(event.sender_id)
+        await presenter.cancel_sessions(event.sender_id)
         return render(texts.ADMIN_EXIT, kbd.back_to_panel_keyboard())
 
     async def on_cancel(event: events.NewMessage.Event) -> None:
         """Escape hatch for a stuck prompt (also available as buttons)."""
-        if not presenter.settings.is_admin(event.sender_id):
+        if not presenter.authorized(event):
             await send_text(event, texts.ADMIN_ONLY)
             return
-        await _cancel_everything(presenter, event.sender_id)
-        await send_text(
-            event, texts.ADMIN_PROMPT_ABORTED, buttons=kbd.back_to_panel_keyboard()
-        )
+        await presenter.cancel_sessions(event.sender_id)
+        await send_text(event, texts.ADMIN_PROMPT_ABORTED, buttons=kbd.back_to_panel_keyboard())
 
     presenter.add("panel", "", on_panel)
     presenter.add("categories", "", on_categories)
@@ -81,12 +68,8 @@ def _register_navigation(presenter: AdminPresenter) -> None:
     presenter.add("exit", "", on_exit)
 
     client = presenter.client
-    client.add_event_handler(
-        on_admin, events.NewMessage(pattern=r"^/admin(?:@\w+)?(?:\s|$)")
-    )
-    client.add_event_handler(
-        on_cancel, events.NewMessage(pattern=r"^/cancel(?:@\w+)?(?:\s|$)")
-    )
+    client.add_event_handler(on_admin, events.NewMessage(pattern=r"^/admin(?:@\w+)?(?:\s|$)"))
+    client.add_event_handler(on_cancel, events.NewMessage(pattern=r"^/cancel(?:@\w+)?(?:\s|$)"))
     presenter.register_callbacks()
     presenter.register_messages()
 

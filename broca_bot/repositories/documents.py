@@ -5,9 +5,16 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from broca_bot.repositories.categories import category_is_visible
 from broca_bot.repositories.database import Database
-from broca_bot.repositories.errors import wrap_db_errors
+from broca_bot.repositories.errors import (
+    CategoryValidationError,
+    DuplicateDocumentError,
+    wrap_db_errors,
+)
 from broca_bot.repositories.models import Document
+from broca_bot.utils.formatting import human_size
+from broca_bot.utils.sql import contains_pattern
 from broca_bot.utils.timestamps import utc_now_iso
 
 MATERIAL_TYPES = ("lecture_notes", "book", "summary", "review", "other")
@@ -32,8 +39,6 @@ class DocumentStats:
 
     @property
     def size_label(self) -> str:
-        from broca_bot.services.admin_common import human_size
-
         return human_size(self.total_bytes)
 
 
@@ -66,9 +71,20 @@ class DocumentsRepository:
         material_type: str = "other",
         access_level: str = "isfahan_students",
         uploader_admin_id: int | None = None,
+        validate_upload: bool = False,
     ) -> Document:
         now = utc_now_iso()
         with self._db.transaction() as conn:
+            if validate_upload:
+                if not category_is_visible(conn, category_id):
+                    raise CategoryValidationError("Upload category is unavailable")
+                if (
+                    content_hash
+                    and conn.execute(
+                        "SELECT 1 FROM documents WHERE content_hash = ? LIMIT 1", (content_hash,)
+                    ).fetchone()
+                ):
+                    raise DuplicateDocumentError("Duplicate upload content")
             cursor = conn.execute(
                 """
                 INSERT INTO documents
@@ -78,12 +94,26 @@ class DocumentsRepository:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    title, description, file_name, stored_file_path, file_extension,
-                    mime_type, file_size, content_hash, category_id, material_type,
-                    access_level, uploader_admin_id, now, now,
+                    title,
+                    description,
+                    file_name,
+                    stored_file_path,
+                    file_extension,
+                    mime_type,
+                    file_size,
+                    content_hash,
+                    category_id,
+                    material_type,
+                    access_level,
+                    uploader_admin_id,
+                    now,
+                    now,
                 ),
             )
-            return self._get(conn, cursor.lastrowid)
+            assert cursor.lastrowid is not None
+            document = self._get(conn, cursor.lastrowid)
+            assert document is not None
+            return document
 
     @wrap_db_errors
     def get_by_hash(self, content_hash: str) -> Document | None:
@@ -101,9 +131,7 @@ class DocumentsRepository:
             return self._get(conn, document_id)
 
     @wrap_db_errors
-    def list_by_category(
-        self, category_id: int, *, active_only: bool = True
-    ) -> list[Document]:
+    def list_by_category(self, category_id: int, *, active_only: bool = True) -> list[Document]:
         sql = "SELECT * FROM documents WHERE category_id = ?"
         if active_only:
             sql += " AND is_active = 1"
@@ -151,12 +179,12 @@ class DocumentsRepository:
 
     @wrap_db_errors
     def search(self, query: str, *, limit: int = 50) -> list[Document]:
-        pattern = f"%{query}%"
+        pattern = contains_pattern(query)
         with self._db.connection() as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM documents
-                WHERE is_active = 1 AND (title LIKE ? OR description LIKE ?)
+                WHERE is_active = 1 AND (title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')
                 ORDER BY created_at DESC, id DESC
                 LIMIT ?
                 """,
@@ -207,9 +235,7 @@ class DocumentsRepository:
         params.append(utc_now_iso())
         params.append(document_id)
         with self._db.transaction() as conn:
-            conn.execute(
-                f"UPDATE documents SET {', '.join(fields)} WHERE id = ?", params
-            )
+            conn.execute(f"UPDATE documents SET {', '.join(fields)} WHERE id = ?", params)
 
     @wrap_db_errors
     def delete(self, document_id: int) -> None:
@@ -278,7 +304,5 @@ class DocumentsRepository:
 
     @staticmethod
     def _get(conn: sqlite3.Connection, document_id: int) -> Document | None:
-        row = conn.execute(
-            "SELECT * FROM documents WHERE id = ?", (document_id,)
-        ).fetchone()
+        row = conn.execute("SELECT * FROM documents WHERE id = ?", (document_id,)).fetchone()
         return Document.from_row(row) if row else None
